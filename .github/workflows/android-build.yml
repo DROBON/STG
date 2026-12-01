@@ -102,17 +102,36 @@ jobs:
           } | tee android/apk-artifact/build-info.txt
           echo "::notice::APK metadata: $(tr '\n' '|' < android/apk-artifact/build-info.txt)"
       - name: Upload debug APK and inspection metadata
+        id: upload_apk
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: stg-android-debug-apk
           path: android/apk-artifact/
           if-no-files-found: error
           retention-days: 14
+      - name: Check uploaded artifact ID
+        env:
+          ARTIFACT_ID: ${{ steps.upload_apk.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
       - name: Download uploaded artifact
+        id: artifact_download
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: stg-android-debug-apk
+          artifact-ids: ${{ steps.upload_apk.outputs.artifact-id }}
           path: ${{ runner.temp }}/stg-artifact-check
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Wait before artifact retry
+        if: steps.artifact_download.outcome == 'failure'
+        run: sleep 10
+      - name: Retry downloaded artifact
+        if: steps.artifact_download.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ steps.upload_apk.outputs.artifact-id }}
+          path: ${{ runner.temp }}/stg-artifact-check
+          merge-multiple: true
           digest-mismatch: error
       - name: Verify downloaded APK
         shell: bash
