@@ -5,6 +5,7 @@
 ## Requirements
 
 - Android 8.0+ and the new Android APK that includes the **same-phone certificate SHA-256** field. The older `0.1.0` APK cannot use this feature. Version `0.2.0` was built in [CI run 46709061012](https://github.com/DROBON/STG/actions/runs/46709061012), commit `e66f18ec5963a45c1358cb952a7bb0b193690e77`; the runner built and downloaded/verified its artifact. Its APK SHA-256 is `0adb7946b7fa1186962d2c654c11cd7d4b479aab96135b788e0881692911ab3d`, size 852287 bytes. Artifact retention ends 2026-12-15. Different debug builds may be signed by different keys and may require uninstalling the previous app, deleting its app data. No Android device test has occurred.
+- A newer verified debug build of the same Android source is documented in [Android CI](android-build-ci.md); use that run's own APK checksum. The APK is only the companion and does not include the Termux bridge or dashboard.
 - Termux with access to its package repositories; Python and OpenSSL are required. This is intended for one phone only, with no public server. Android background restrictions may stop Termux.
 - Independently verified target app/package and the exact selected-market view ID. No verified Quotex package or ID is supplied. If the header has no accessible ID or explicit `NORMAL`/`OTC` marker, detection remains UNKNOWN; do not infer type. Accessibility access is broad, so do not use an unverified ID or collect unrelated UI content.
 

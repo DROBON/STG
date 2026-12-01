@@ -11,7 +11,10 @@ The earlier backend/frontend were not committed and are absent. The new bridge a
 - [Offline research backtest and feed limitations](docs/offline-research.md)
 - [Real-data readiness and blockers](docs/live-readiness.md)
 - [Offline candle comparison](docs/candle-comparison.md)
+- [Architecture](docs/architecture.md) · [Data sources](docs/live-data-sources.md) · [Detection](docs/market-detection.md)
+- [Signal limitations](docs/signal-engine.md) · [Backtesting](docs/backtesting.md) · [Privacy](docs/security-and-privacy.md)
+- [Testing](docs/testing.md) · [Limitations](docs/limitations.md) · [Checkpoint](docs/checkpoint.md)
 
 The standalone offline backtest operates on a separately supplied historical CSV; the experimental external-FX adapter is not connected to the app or verified against its provider. Neither can establish broker-price compatibility or produce live signals.
 
-Run bridge tests: `python3 -m unittest discover -s backend/tests -v`. Check the dependency-free dashboard using `node --check frontend/dashboard.js && node frontend/test-dashboard.js` (no build step). Build Android using `cd android && ./gradlew :app:assembleDebug :app:testDebugUnitTest` with JDK 17 and Android SDK 35, or use the Android GitHub Actions workflow. Only use an APK from a successful run and verify its checksum. A real-device test is still required.
+Run bridge tests: `python3 -m unittest discover -s backend/tests -v`. Check the dependency-free dashboard using `node --check frontend/dashboard.js && node --check frontend/history.js && node frontend/test-dashboard.js && node frontend/test-history.js` (no build step). Build Android using `cd android && ./gradlew :app:assembleDebug :app:testDebugUnitTest` with JDK 17 and Android SDK 35, or use the Android GitHub Actions workflow. Only use an APK from a successful run and verify its checksum. A real-device test is still required.
