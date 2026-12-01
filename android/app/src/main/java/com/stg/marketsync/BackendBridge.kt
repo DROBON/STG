@@ -6,6 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
 import java.util.concurrent.Executors
+import javax.net.ssl.HttpsURLConnection
 
 /** HTTPS only. Serial/latest-only queue prevents reordered observations at server. */
 object BackendBridge {
@@ -41,10 +42,13 @@ object BackendBridge {
             try {
                 // Snapshot endpoint and token together: reconfiguration must not send an old token to a new host.
                 val config = BridgeConfig.connection(context) ?: error("No connection settings")
-                val token = config.second
-                val url = URL(config.first + "/api/detection/event?defer_analysis=true")
-                require(url.protocol == "https")
-                conn = url.openConnection() as HttpURLConnection
+                val token = config.token
+                val url = URL(config.endpoint + "/api/detection/event?defer_analysis=true")
+                require(url.protocol == "https" && LocalTls.valid(config.endpoint, config.certificatePin))
+                val https = url.openConnection() as HttpsURLConnection
+                // Do not override hostname verification; only the same-phone server uses a pin.
+                if (config.certificatePin.isNotEmpty()) https.sslSocketFactory = LocalTls.socketFactory(config.certificatePin)
+                conn = https
                 conn.instanceFollowRedirects = false
                 conn.connectTimeout = 3000
                 conn.readTimeout = 6000

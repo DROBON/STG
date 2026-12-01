@@ -1,0 +1,44 @@
+# Android + Termux phone-only experiment
+
+**Status:** This is a newly reconstructed, deliberately limited local bridge, not the missing earlier backend, dashboard or signal engine. It has only synthetic/localhost tests; it has not been run on a real Android phone or Quotex. It never obtains market prices or live candles, never generates CALL/PUT, and never trades. It reports WAIT; OTC signals remain disabled. It does not identify the official Quotex package or selected-header ID.
+
+## Requirements
+
+- Android 8.0+ and the new Android APK that includes the **same-phone certificate SHA-256** field. The older `0.1.0` APK cannot use this feature. A fresh APK requires a successful Android CI build; different debug builds may be signed by different keys and may require uninstalling the previous app, deleting its app data.
+- Termux with access to its package repositories; Python and OpenSSL are required. This is intended for one phone only, with no public server. Android background restrictions may stop Termux.
+- Independently verified target app/package and the exact selected-market view ID. No verified Quotex package or ID is supplied. If the header has no accessible ID or explicit `NORMAL`/`OTC` marker, detection remains UNKNOWN; do not infer type. Accessibility access is broad, so do not use an unverified ID or collect unrelated UI content.
+
+## Setup in Termux
+
+This branch must first contain the bridge files on GitHub; substitute the actual branch/ref if using a different reviewed build. The repository is public as of this checkpoint. Commands do not use or require a GitHub password/token.
+
+```sh
+pkg update
+pkg install -y git python openssl
+git clone --branch arena/aeab445c-stg https://github.com/DROBON/STG.git "$HOME/STG-phone"
+cd "$HOME/STG-phone"
+sh backend/setup_phone.sh
+```
+
+If `STG-phone` already exists, do not overwrite it; use another folder or inspect it first. Setup creates `~/.stg-phone/` mode 700, a random token and TLS certificate/private key mode 600. It prints the HTTPS URL and public certificate SHA-256 pin; it does **not** print the token. Keep the key and token private. Never paste them in chat, screenshots, a public repository or browser URLs.
+
+To view the token **locally on the phone only**, run `cat "$HOME/.stg-phone/token"`, copy it into Market Sync, then clear the terminal screen. Do not send it to anyone. Copy the certificate SHA-256 displayed by setup too; if needed, run `sh backend/setup_phone.sh` again (it keeps the existing identity). Run the backend and leave Termux running:
+
+```sh
+cd "$HOME/STG-phone"
+python backend/local_bridge.py
+```
+
+The server binds **only** `127.0.0.1:8765`, serves HTTPS, requires the token and rejects browser-origin requests. A different app on the same phone may still reach loopback; keep the token private. No public deployment, accounts, roles, audit or rate-limiting are provided. The OS may stop Termux when backgrounded. Open another Termux session and run `cd "$HOME/STG-phone" && python backend/status_phone.py` to check status; it does not print the token. Stop the server using Ctrl+C. Generated certificate expires after 90 days; regenerate only after deliberately removing the old certificate/key from your private directory and update the app's pin. Do not delete the token unless you intend to rotate it and update the app too.
+
+## Configure the experimental Android app
+
+1. Open Market Sync. Enter the *independently verified* package and exact selected-header view ID; if unknown, stop and do not guess.
+2. Set backend URL to `https://127.0.0.1:8765`, enter the 64-hex certificate SHA-256 printed by setup, and enter the locally generated token. Save; never share the token. The Android bridge accepts this pin only for `127.0.0.1`; remote HTTPS continues to use Android's normal trust store. Hostname verification remains enabled.
+3. Enable Market Sync accessibility only after understanding that the permission grants broad system access. It attempts to inspect one configured view while monitoring; a wrong ID may reveal unrelated text locally. Optionally enable overlay permission so the bubble can appear, and notification permission on Android 13+ for status notification. These are not signal notifications.
+4. Start monitoring, open the verified target app and switch markets. Observe UNKNOWN/WAIT when identity is ambiguous and WAIT even when a pair is parsed. Use the status command above for the bridge's unverified state. No broker price, live feed, OCR or actionable signal is provided.
+5. Test leaving the target app, offline Termux, stale events and stopping monitoring. The app does not save screenshots or place orders. Do not use it for trading. Report only privacy-safe outcomes and Android version, not tokens, balances, account details or full UI dumps.
+
+## Limitations
+
+The bridge accepts only unverified accessibility observations and returns WAIT. It has no WebSocket, data providers, historical analysis, frontend/dashboard, chart, strategy, OCR/MediaProjection, broker matching or notifications of CALL/PUT. It is a prototype, not a recreation of the previously reported 50-test backend. Actual Android certificate pinning, same-phone network connectivity, Quotex identity, market switching, foreground service and OS lifecycle need real-device validation. The earlier debug APK is not a build of this new feature.
