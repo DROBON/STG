@@ -13,7 +13,6 @@ on:
 
 permissions:
   contents: read
-  actions: read # Needed only to verify the uploaded artifact can be downloaded.
 
 jobs:
   android:
@@ -89,7 +88,7 @@ jobs:
           "$tools/aapt" dump permissions "$apk" | tee android/apk-artifact/permissions.txt
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee android/apk-artifact/signature.txt
           (cd android/apk-artifact && sha256sum STG-Analyzer-debug.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
-          while IFS= read -r line; do echo "::notice::$line"; done < android/apk-artifact/permissions.txt
+          echo "::notice::APK permissions: $(tr '\n' '|' < android/apk-artifact/permissions.txt)"
           {
             echo "Built UTC: $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
             echo "Git commit: $GITHUB_SHA"
@@ -99,7 +98,7 @@ jobs:
             grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)" android/apk-artifact/badging.txt
             cat android/apk-artifact/SHA256SUMS
           } | tee android/apk-artifact/build-info.txt
-          while IFS= read -r line; do echo "::notice::$line"; done < android/apk-artifact/build-info.txt
+          echo "::notice::APK metadata: $(tr '\n' '|' < android/apk-artifact/build-info.txt)"
       - name: Upload debug APK and inspection metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -107,15 +106,17 @@ jobs:
           path: android/apk-artifact/
           if-no-files-found: error
           retention-days: 14
-      - name: Download artifact and verify checksum
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Download uploaded artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: stg-android-debug-apk
+          path: ${{ runner.temp }}/stg-artifact-check
+          digest-mismatch: error
+      - name: Verify downloaded APK
         shell: bash
         run: |
           set -euo pipefail
           dest="$RUNNER_TEMP/stg-artifact-check"
-          mkdir -p "$dest"
-          gh run download "$GITHUB_RUN_ID" --name stg-android-debug-apk --dir "$dest"
           (cd "$dest" && sha256sum -c SHA256SUMS)
           cmp "$dest/STG-Analyzer-debug.apk" android/apk-artifact/STG-Analyzer-debug.apk
           echo '::notice::Uploaded artifact downloaded and matched the APK built in this job'
