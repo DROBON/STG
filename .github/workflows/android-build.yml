@@ -1,0 +1,132 @@
+name: Android debug build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-build.yml'
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Debug APK and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      # GitHub's Ubuntu image already has the SDK and licenses. Avoid the deprecated
+      # setup action's redundant installation of legacy tools; install only if missing.
+      - name: Check Android SDK and required packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?GitHub-hosted runner did not provide ANDROID_HOME}"
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager" || { echo '::error::Android SDK command-line tools are unavailable on runner'; exit 1; }
+          missing=()
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar" || missing+=('platforms;android-35')
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt" || missing+=('build-tools;35.0.0')
+          if ((${#missing[@]})); then
+            bash android/ci/run-with-diagnostics.sh "$manager" "${missing[@]}"
+          fi
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          echo '::notice::Android SDK platform 35 and build-tools 35.0.0 available'
+      - name: Validate wrapper and configure Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      - name: Build debug APK
+        working-directory: android
+        run: bash ci/run-with-diagnostics.sh ./gradlew --no-daemon --stacktrace :app:assembleDebug
+      - name: Run local Android unit tests
+        working-directory: android
+        run: bash ci/run-with-diagnostics.sh ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
+      - name: Summarize Android unit test results
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          paths = glob.glob('android/app/build/test-results/testDebugUnitTest/TEST-*.xml')
+          if not paths:
+              raise SystemExit('No Android unit test reports found')
+          totals = {name: 0 for name in ('tests', 'failures', 'errors', 'skipped')}
+          for path in paths:
+              suite = ET.parse(path).getroot()
+              for name in totals:
+                  totals[name] += int(suite.get(name, '0'))
+          print('::notice::Android unit tests: ' + ', '.join(f'{k}={v}' for k,v in totals.items()))
+          if totals['tests'] == 0 or totals['failures'] or totals['errors']:
+              raise SystemExit('Android unit tests did not pass')
+          PY
+      - name: Inspect APK and record metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          test -s "$apk"
+          mkdir -p android/apk-artifact
+          cp "$apk" android/apk-artifact/STG-Analyzer-debug.apk
+          "$tools/aapt" dump badging "$apk" > android/apk-artifact/badging.txt
+          grep -F "package: name='com.stg.marketsync'" android/apk-artifact/badging.txt
+          grep -F 'application-debuggable' android/apk-artifact/badging.txt
+          "$tools/aapt" dump permissions "$apk" | tee android/apk-artifact/permissions.txt
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee android/apk-artifact/signature.txt
+          (cd android/apk-artifact && sha256sum STG-Analyzer-debug.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+          echo "::notice::APK permissions: $(tr '\n' '|' < android/apk-artifact/permissions.txt)"
+          {
+            echo "Built UTC: $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            echo "Git commit: $GITHUB_SHA"
+            echo 'Build variant: debug'
+            echo 'SDK platform: 35; build-tools: 35.0.0; JDK: 17; Gradle: 8.9'
+            echo "APK size (bytes): $(stat -c %s "$apk")"
+            grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)" android/apk-artifact/badging.txt
+            cat android/apk-artifact/SHA256SUMS
+          } | tee android/apk-artifact/build-info.txt
+          echo "::notice::APK metadata: $(tr '\n' '|' < android/apk-artifact/build-info.txt)"
+      - name: Upload debug APK and inspection metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: stg-android-debug-apk
+          path: android/apk-artifact/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Download uploaded artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: stg-android-debug-apk
+          path: ${{ runner.temp }}/stg-artifact-check
+          digest-mismatch: error
+      - name: Verify downloaded APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/stg-artifact-check"
+          (cd "$dest" && sha256sum -c SHA256SUMS)
+          cmp "$dest/STG-Analyzer-debug.apk" android/apk-artifact/STG-Analyzer-debug.apk
+          echo '::notice::Uploaded artifact downloaded and matched the APK built in this job'
+      - name: Upload Android unit test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: android-unit-test-reports
+          path: |
+            android/app/build/reports/tests/testDebugUnitTest/
+            android/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 14
