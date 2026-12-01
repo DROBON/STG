@@ -1,0 +1,40 @@
+name: Private APK recovery
+
+on:
+  push:
+    branches: ['arena/aeab445c-stg']
+    paths: ['.github/workflows/private-apk-recovery.yml']
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  recover:
+    if: github.repository == 'DROBON/STG'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download existing private artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: stg-android-debug-apk
+          run-id: 46686542557
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/stg-apk
+      - name: Verify and create private Git blob
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$RUNNER_TEMP/stg-apk/STG-Analyzer-debug.apk"
+          echo '0995b53ac986a4561b2d639d189933cf9e5101ef25efe7b531c69de3e1ba6bcf  '"$apk" | sha256sum -c -
+          python3 - "$apk" "$RUNNER_TEMP/stg-apk-blob.json" <<'PY'
+          import base64, json, sys
+          with open(sys.argv[1], 'rb') as apk, open(sys.argv[2], 'w') as payload:
+              json.dump({'content': base64.b64encode(apk.read()).decode('ascii'), 'encoding': 'base64'}, payload)
+          PY
+          blob=$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input "$RUNNER_TEMP/stg-apk-blob.json" --jq '.sha')
+          [[ "$blob" =~ ^[0-9a-f]{40}$ ]]
+          echo "::notice::Private Git blob SHA: $blob"
