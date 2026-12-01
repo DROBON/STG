@@ -32,7 +32,10 @@ class DualResearchTests(unittest.TestCase):
         self.assertEqual(otc['classification_status'], 'OTC_UNVERIFIED')
         self.assertEqual(otc['cycles'][-1]['market_research']['prior_contiguous_candles'], 4)
         self.assertEqual(otc['cycles'][-1]['market_research']['sample_status'], 'INSUFFICIENT_SAMPLE')
+        self.assertIsNotNone(otc['cycles'][-1]['market_research']['prior_median_upper_wick_ratio'])
+        self.assertIsInstance(otc['cycles'][-1]['market_research']['prior_unconfirmed_pattern_counts'], dict)
         self.assertNotIn('prior_median_body_range_ratio', real['cycles'][-1]['market_research'])
+        self.assertNotIn('prior_median_upper_wick_ratio', real['cycles'][-1]['market_research'])
         for result in (otc, real):
             self.assertEqual(result['source_status'], 'UNVERIFIED_IMPORT')
             self.assertEqual(result['signal'], 'BLOCK'); self.assertIsNone(result['direction_candidate'])
@@ -70,6 +73,32 @@ class DualResearchTests(unittest.TestCase):
         self.assertEqual(research['sample_status'], 'DESCRIPTIVE_SAMPLE_ONLY')
         self.assertEqual(research['calibration_status'], 'NOT_CALIBRATED')
         self.assertIsNone(research['direction_candidate'])
+
+    def test_gate_evidence_is_timestamped_and_never_verifies_import(self):
+        report = run(dataset(1), 'OTC')
+        cycle = report['cycles'][0]
+        gates = {g['id']:g for g in cycle['dual_critical_gates']}
+        self.assertEqual(len(gates), 28)
+        self.assertTrue(all(g['timestamp'] == cycle['timestamp'] and g['timestamp_kind'] == 'UNVERIFIED_CANDLE_TIME' for g in gates.values()))
+        self.assertTrue(all(g['severity'] == 'BLOCKING' and g['evidence'] and g['description'] for g in gates.values()))
+        self.assertEqual(gates['OTC_CALIBRATION']['status'], 'FAIL')
+        self.assertEqual(gates['OTC_CALIBRATION']['actual'], 'NOT_CALIBRATED')
+        self.assertEqual(gates['PATTERN_EVIDENCE']['actual'], len(cycle['patterns']))
+        self.assertEqual(gates['CANDLE_INTEGRITY']['status'], 'UNKNOWN')
+        self.assertEqual(gates['FINAL_RESCAN']['status'], 'UNKNOWN')
+        self.assertEqual(report['signal'], 'BLOCK')
+
+    def test_no_pattern_and_no_calibration_are_evaluated_as_blocking(self):
+        csv = 'datetime,open,high,low,close\n2026-01-01T00:00:00Z,1,1.3,.9,1.25\n'
+        otc = run(csv, 'OTC')
+        gates = {g['id']: g for g in otc['cycles'][0]['dual_critical_gates']}
+        self.assertEqual(gates['PATTERN_EVIDENCE']['actual'], 0)
+        self.assertEqual(gates['PATTERN_EVIDENCE']['status'], 'FAIL')
+        self.assertEqual(gates['OTC_CALIBRATION']['status'], 'FAIL')
+        real = run(csv, 'NORMAL')
+        real_gates = {g['id']: g for g in real['cycles'][0]['dual_critical_gates']}
+        self.assertEqual(real_gates['OTC_CALIBRATION']['status'], 'UNKNOWN')
+        self.assertIn('OTC_CALIBRATION', real['cycles'][0]['dual_blocking_gates'])
 
     def test_cli_requires_explicit_otc_research_switch(self):
         with tempfile.TemporaryDirectory() as directory:

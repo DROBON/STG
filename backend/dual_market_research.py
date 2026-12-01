@@ -7,10 +7,10 @@ from decimal import Decimal, localcontext
 import statistics
 
 if __package__:
-    from .candle_intelligence import _analyze_csv
+    from .candle_intelligence import _analyze_csv, VERSION
     from .critical_gates import dual_research_gates, dual_blocking_gates
 else:
-    from candle_intelligence import _analyze_csv
+    from candle_intelligence import _analyze_csv, VERSION
     from critical_gates import dual_research_gates, dual_blocking_gates
 
 
@@ -35,8 +35,18 @@ class OtcMarketResearch:
                   if c['microstructure']['body_range_ratio'] is not None]
         directions = [c['microstructure']['direction'] for c in recent]
         transitions = sum(a != b for a, b in zip(directions, directions[1:]) if a != 'NEUTRAL' and b != 'NEUTRAL')
+        upper = [Decimal(c['microstructure']['upper_range_ratio']) for c in recent if c['microstructure']['upper_range_ratio'] is not None]
+        lower = [Decimal(c['microstructure']['lower_range_ratio']) for c in recent if c['microstructure']['lower_range_ratio'] is not None]
+        pattern_counts = {}
+        for candle in recent:
+            for pattern in candle['patterns']:
+                name = pattern['name']
+                pattern_counts[name] = pattern_counts.get(name, 0) + 1
         return {'status': 'UNVERIFIED_IMPORT', 'prior_contiguous_candles': len(prior),
                 'prior_window_candles': len(recent), 'prior_median_body_range_ratio': str(statistics.median(ratios)) if ratios else None,
+                'prior_median_upper_wick_ratio': str(statistics.median(upper)) if upper else None,
+                'prior_median_lower_wick_ratio': str(statistics.median(lower)) if lower else None,
+                'prior_unconfirmed_pattern_counts': pattern_counts,
                 'prior_opposing_direction_transitions': transitions,
                 'sample_status': 'INSUFFICIENT_SAMPLE' if len(prior) < 30 else 'DESCRIPTIVE_SAMPLE_ONLY',
                 'calibration_status': 'NOT_CALIBRATED', 'direction_candidate': None,
@@ -62,7 +72,10 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None):
             cycle['market_research'] = engine.enrich(cycle, prior)
             seq_gate = next(g for g in cycle['gates'] if g['id'] == 'SEQUENCE_INTEGRITY')
             inventory = dual_research_gates(sequence_compromised=seq_gate['status'] != 'PASS',
-                                             engine=engine.engine_id, market_type=engine.market_type)
+                                             engine=engine.engine_id, market_type=engine.market_type,
+                                             candle_timestamp=cycle['timestamp'], pattern_count=len(cycle['patterns']),
+                                             calibration_status=cycle['market_research']['calibration_status'],
+                                             model_version=VERSION, analysis_revision=cycle['row'])
             cycle['dual_critical_gates'] = inventory
             cycle['dual_blocking_gates'] = dual_blocking_gates(inventory)
             prior.append(cycle)

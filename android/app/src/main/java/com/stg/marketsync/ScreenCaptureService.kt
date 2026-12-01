@@ -47,7 +47,7 @@ class ScreenCaptureService : Service() {
     @Volatile private var generation = 0
     @Volatile private var paused = false
     @Volatile private var lastFrame = 0L
-    private var previousHash: Int? = null // Worker thread only.
+    private val frameHealth = FrameHealth() // Worker thread only; sampled hashes never prove feed freshness.
     private var hashGeneration = -1 // Reset change detection after every pause/resume.
     private var hashMarketRevision = -1L
     private val marketListener: (MarketState.Snapshot) -> Unit = {
@@ -155,13 +155,13 @@ class ScreenCaptureService : Service() {
                     val locked = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
                     val interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
                     if (locked || !interactive) { main.post { fail("INTERRUPTED", "Screen locked or off") }; return@use }
-                    if (hashGeneration != rev) { previousHash = null; hashGeneration = rev }
+                    if (hashGeneration != rev) { frameHealth.reset(); hashGeneration = rev }
                     // Do not inspect pixels unless the separately enabled accessibility monitor
                     // currently sees the selected package/header with an explicit market label.
                     // This is a safety restriction, not verification of the app or market.
                     val market = MarketState.capture()
                     val observed = market.value
-                    if (hashMarketRevision != market.revision) { previousHash = null; hashMarketRevision = market.revision }
+                    if (hashMarketRevision != market.revision) { frameHealth.reset(); hashMarketRevision = market.revision }
                     if (!ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this), observed.detection,
                             observed.type, observed.pair, observed.timestamp, System.currentTimeMillis(), allowOtc)) {
                         main.post { if (active && !paused && generation == rev) ScreenObservationState.set(
@@ -182,12 +182,16 @@ class ScreenCaptureService : Service() {
                         pixels[y * w + x] = rgb
                         if (x % 32 == 0 && y % 32 == 0) hash = 31 * hash + rgb
                     }
-                    val result = ScreenCandleExtractor.extract(pixels, w, h, bull, bear)
-                    val changed = previousHash != null && previousHash != hash; previousHash = hash
+                    val health = frameHealth.observe(hash, now)
+                    val result = try { ScreenCandleExtractor.extract(pixels, w, h, bull, bear) }
+                        finally { pixels.fill(0) } // Best effort; OS buffers are managed by Android.
                     val newest = result.shapes.lastOrNull()
                     val geometry = if (newest == null) "No candidate" else "Last color=${newest.direction}, range=${newest.bottom - newest.top + 1}px, body=${newest.bodyBottom - newest.bodyTop + 1}px, upper=${newest.bodyTop - newest.top}px, lower=${newest.bottom - newest.bodyBottom}px"
-                    val snapshot = ScreenObservationState.Snapshot(result.status,
-                        "$geometry; screen ${if (changed) "changed" else "unchanged or first frame"}. Unverified pixels; no price, candle time or closure.", System.currentTimeMillis(), result.shapes.size)
+                    val unchanged = health.state == "UNCHANGED_UNVERIFIED"
+                    val snapshot = if (unchanged) ScreenObservationState.Snapshot("UNCHANGED_UNVERIFIED",
+                        "Sampled crop unchanged for ${health.unchangedForMs} ms; feed freshness unknown, candidates cleared. A static market is not proof of a stalled feed.", System.currentTimeMillis())
+                    else ScreenObservationState.Snapshot(result.status,
+                        "$geometry; sampled change=${health.state}. Unverified pixels; no price, candle time or closure.", System.currentTimeMillis(), result.shapes.size)
                     main.post {
                         val latest = MarketState.capture()
                         val eligible = ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this), latest.value.detection,

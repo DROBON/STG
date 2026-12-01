@@ -30,7 +30,7 @@ class MainActivity : Activity() {
             val m = MarketState.current
             val c = ChartCompatibility.classify(BridgeConfig.enabled(this@MainActivity), m.detection, m.pair, m.type,
                 m.timestamp, System.currentTimeMillis(), ScreenCaptureService.active, ScreenObservationState.current.status)
-            compatibilityView?.text = "QxBroker compatibility — not independently verified\nTarget: ${c.target}\nChart: ${c.chart}\nPair: ${c.pair}\nMarket: ${c.market}\nTimeframe: ${c.timeframe}\nPrice: ${c.price}\nREAL_ENGINE / OTC_ENGINE: NOT READY\nSignal: ${c.signal}"
+            compatibilityView?.text = "QxBroker compatibility — not independently verified\nTarget: ${c.target}\nChart: ${c.chart}\nPair: ${c.pair}\nMarket: ${c.market}\nTimeframe: ${c.timeframe}\nPrice: ${c.price}\nOCR: UNAVAILABLE (no local recognizer)\nREAL_ENGINE / OTC_ENGINE: NOT READY\nSignal: ${c.signal}"
             statusHandler.postDelayed(this, 1000)
         }
     }

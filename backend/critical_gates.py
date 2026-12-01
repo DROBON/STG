@@ -30,16 +30,35 @@ DUAL_GATE_IDS = (
 )
 
 
-def dual_research_gates(*, sequence_compromised, engine, market_type):
-    """Inventory for a single validated imported candle; not a live validator."""
+def dual_research_gates(*, sequence_compromised, engine, market_type, candle_timestamp=None,
+                        pattern_count=None, calibration_status=None, model_version=None, analysis_revision=None):
+    """Evaluate only evidence actually available in this unverified historical import.
+
+    A candle timestamp is an imported claim, not a live observation time. No user
+    supplied value can promote market, screen, source or final rescan to PASS.
+    """
     if not isinstance(sequence_compromised, bool) or (engine, market_type) not in (('REAL_RESEARCH', 'NORMAL'), ('OTC_RESEARCH', 'OTC')):
         raise ValueError('market/engine mismatch')
-    known = {'ENGINE_MATCH': ('UNKNOWN', 'Engine matches the unverified claim; actual market classification is not verified'),
-             'CANDLE_INTEGRITY': ('UNKNOWN', 'OHLC relationships pass syntactic checks but source and candle are unverified'),
-             'MISSING_DATA': ('FAIL' if sequence_compromised else 'UNKNOWN', 'Continuity outside submitted rows and market calendar are unknown')}
-    return [{'id': key, 'status': known.get(key, ('UNKNOWN', 'Not established by this unverified research import'))[0],
-             'critical': True, 'reason': known.get(key, ('UNKNOWN', 'Not established by this unverified research import'))[1]}
-            for key in DUAL_GATE_IDS]
+    if pattern_count is not None and (type(pattern_count) is not int or pattern_count < 0):
+        raise ValueError('invalid pattern count')
+    if candle_timestamp is not None and (not isinstance(candle_timestamp, str) or len(candle_timestamp) > 40):
+        raise ValueError('invalid candle timestamp')
+    known = {
+        'ENGINE_MATCH': ('UNKNOWN', 'Engine matches the unverified claim; actual market classification is not verified', engine),
+        'CANDLE_INTEGRITY': ('UNKNOWN', 'OHLC relationships pass syntactic checks but source and candle are unverified', 'STRUCTURALLY_VALID_IMPORT'),
+        'MISSING_DATA': ('FAIL' if sequence_compromised else 'UNKNOWN', 'Continuity outside submitted rows and market calendar are unknown', 'GAP_OR_INVALID' if sequence_compromised else 'NO_GAP_WITHIN_INPUT'),
+        'PATTERN_EVIDENCE': ('FAIL' if pattern_count == 0 else 'UNKNOWN', 'No shape detected' if pattern_count == 0 else 'Detected shapes are unverified and unconfirmed', pattern_count),
+        'OTC_CALIBRATION': ('FAIL' if market_type == 'OTC' and calibration_status == 'NOT_CALIBRATED' else 'UNKNOWN', 'OTC model has not been calibrated' if market_type == 'OTC' and calibration_status == 'NOT_CALIBRATED' else 'Calibration applicability not established', calibration_status),
+        'MODEL_ANALYSIS_REVISION': ('UNKNOWN', 'Imported row and engine version do not establish a generation-bound live analysis revision', {'model_version': model_version, 'row': analysis_revision}),
+    }
+    gates = []
+    for key in DUAL_GATE_IDS:
+        status, reason, actual = known.get(key, ('UNKNOWN', 'Not established by this unverified research import', None))
+        applicable = 'YES' if key in {'ENGINE_MATCH', 'CANDLE_INTEGRITY', 'MISSING_DATA', 'PATTERN_EVIDENCE', 'MODEL_ANALYSIS_REVISION'} or (key == 'OTC_CALIBRATION' and market_type == 'OTC') else 'UNKNOWN'
+        gates.append({'id': key, 'description': key.replace('_', ' ').lower(), 'status': status, 'critical': True,
+                      'severity': 'BLOCKING', 'applicable': applicable, 'actual': actual, 'evidence': reason,
+                      'timestamp': candle_timestamp, 'timestamp_kind': 'UNVERIFIED_CANDLE_TIME', 'reason': reason})
+    return gates
 
 
 def dual_blocking_gates(gates):

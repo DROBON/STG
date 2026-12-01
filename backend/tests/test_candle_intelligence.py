@@ -4,7 +4,7 @@ import datetime as dt
 import io
 from decimal import Decimal
 import unittest
-from backend.candle_intelligence import analyze_csv, micro, patterns, structure_context
+from backend.candle_intelligence import analyze_csv, micro, patterns, structure_context, causal_price_context
 
 BASE = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
 
@@ -165,6 +165,37 @@ class CandleIntelligenceTests(unittest.TestCase):
         out = structure_context([prev, closed], swings)
         self.assertEqual(out['breakout_observations'], ['CLOSE_ABOVE_CONFIRMED_HIGH'])
         self.assertIn('not verified zones', out['note'])
+
+    def test_causal_break_and_rejection_shapes_use_only_previously_confirmed_swings(self):
+        swings = [{'kind':'SWING_HIGH','price':'2'}, {'kind':'SWING_HIGH','price':'3'},
+                  {'kind':'SWING_LOW','price':'1'}, {'kind':'SWING_LOW','price':'1.5'}]
+        previous = {'o':Decimal('2.3'), 'h':Decimal('2.9'), 'l':Decimal('2.0'), 'c':Decimal('2.5')}
+        breakout = {'o':Decimal('2.5'), 'h':Decimal('3.4'), 'l':Decimal('2.4'), 'c':Decimal('3.2')}
+        result = causal_price_context([previous, breakout], swings)
+        self.assertEqual(result['structure_before'], 'UP_STRUCTURE')
+        self.assertIn('BOS_SHAPE', [e['kind'] for e in result['events']])
+        self.assertTrue(all(e['confirmation'] == 'UNCONFIRMED' for e in result['events']))
+        rejection = dict(breakout, c=Decimal('2.8'))
+        self.assertIn('WICK_REJECTION_SHAPE', [e['kind'] for e in causal_price_context([previous, rejection], swings)['events']])
+        failed = {'o':Decimal('3.2'), 'h':Decimal('3.3'), 'l':Decimal('2.7'), 'c':Decimal('2.8')}
+        self.assertIn('FAILED_BREAK_SHAPE', [e['kind'] for e in causal_price_context([breakout, failed], swings)['events']])
+        reverse_swings = [{'kind':'SWING_HIGH','price':'4'}, {'kind':'SWING_HIGH','price':'3'},
+                          {'kind':'SWING_LOW','price':'2'}, {'kind':'SWING_LOW','price':'1.5'}]
+        self.assertIn('CHOCH_SHAPE', [e['kind'] for e in causal_price_context([previous, breakout], reverse_swings)['events']])
+        self.assertFalse(causal_price_context([previous, breakout], [])['events'])
+
+    def test_causal_zones_and_flat_range_remain_descriptive(self):
+        candle = {'o':Decimal('1'), 'h':Decimal('1.4'), 'l':Decimal('.8'), 'c':Decimal('1.2')}
+        swings = [{'kind':'SWING_HIGH','price':'1.3'}, {'kind':'SWING_HIGH','price':'1.4'},
+                  {'kind':'SWING_LOW','price':'.8'}]
+        result = causal_price_context([candle, candle], swings)
+        self.assertEqual(result['status'], 'AVAILABLE_UNVERIFIED')
+        zone = next(z for z in result['zones'] if z['kind'] == 'RESISTANCE')
+        self.assertEqual(zone['pivot_count'], 2)
+        self.assertTrue(zone['current_range_intersects'])
+        flat = {'o':Decimal('1'), 'h':Decimal('1'), 'l':Decimal('1'), 'c':Decimal('1')}
+        self.assertEqual(causal_price_context([flat] * 13, swings)['zones'], [])
+        self.assertEqual(causal_price_context([flat] * 13, swings)['range_regime'], 'UNKNOWN')
 
     def test_invalid_rows_clear_sequence_and_incomplete_gaps_not_called_missed(self):
         result = analyze([row(0), row(2, '1','0.5','.9','1.1'), row(3)], cutoff='2026-01-01T00:01:00Z')

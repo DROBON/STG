@@ -48,9 +48,13 @@
         const names = Array.isArray(cycle.patterns) ? cycle.patterns.map(p => `${String(p.name).slice(0, 60)} (${String(p.rule).slice(0, 160)})`).join(', ') : '';
         const gates = Array.isArray(cycle.dual_critical_gates) ? cycle.dual_critical_gates.map(g => `${String(g.id).slice(0, 40)}: ${String(g.status).slice(0, 15)}`).join(', ') : '';
         const context = cycle.context;
+        const causal = cycle.causal_context;
+        const events = causal && Array.isArray(causal.events) ? causal.events.map(e => String(e.kind).slice(0, 40)).join(', ') : '';
         line.textContent = `${cycle.timestamp || 'Unknown time'} · ${cycle.cycle || 'INVALID'} · BLOCK · ${cycle.reason || ''}` +
           (meta ? ` · ${meta.direction} · body ${meta.body} · upper/lower wick ${meta.upper_wick}/${meta.lower_wick}` : '') +
           (context ? ` · structure ${context.structure} · regime ${context.regime}` : '') +
+          (causal ? ` · prior-pivot context ${causal.status} · range ${causal.range_regime} · zones ${Array.isArray(causal.zones) ? causal.zones.length : 0}` : '') +
+          (events ? ` · unconfirmed events: ${events}` : '') +
           (cycle.market_research ? ` · prior sample ${Number(cycle.market_research.prior_contiguous_candles) || 0} · NOT CALIBRATED` : '') +
           (names ? ` · unconfirmed: ${names}` : '') + (gates ? ` · research gates: ${gates}` : '');
         list.append(line);

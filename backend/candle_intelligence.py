@@ -239,6 +239,63 @@ def structure_context(history, swings):
             'note':'Heuristic descriptions, not verified zones, BOS/CHoCH, or signals.'}
 
 
+def causal_price_context(history, prior_swings):
+    """Descriptive observations from bars through now and pivots confirmed before now.
+
+    Clusters use a prior-range tolerance, not a calibrated support/resistance model.
+    Crossings are observations, never confirmed trading signals.
+    """
+    result = {'status': 'INSUFFICIENT', 'structure_before': 'INSUFFICIENT', 'events': [], 'zones': [],
+              'range_regime': 'UNKNOWN', 'note': 'Unverified import; heuristic zones and crossings, not signals.'}
+    if len(history) < 2:
+        return result
+    previous, current = history[-2:]
+    structure = structure_context(history[:-1], prior_swings)['structure']
+    result['structure_before'] = structure
+    highs = [s for s in prior_swings if s['kind'] == 'SWING_HIGH']
+    lows = [s for s in prior_swings if s['kind'] == 'SWING_LOW']
+    for items, side in ((highs, 'HIGH'), (lows, 'LOW')):
+        if not items:
+            continue
+        level = Decimal(items[-1]['price'])
+        crossed = previous['c'] <= level < current['c'] if side == 'HIGH' else previous['c'] >= level > current['c']
+        failed = previous['c'] > level >= current['c'] if side == 'HIGH' else previous['c'] < level <= current['c']
+        if crossed:
+            aligned = (side == 'HIGH' and structure == 'UP_STRUCTURE') or (side == 'LOW' and structure == 'DOWN_STRUCTURE')
+            opposing = (side == 'HIGH' and structure == 'DOWN_STRUCTURE') or (side == 'LOW' and structure == 'UP_STRUCTURE')
+            label = 'BOS_SHAPE' if aligned else 'CHOCH_SHAPE' if opposing else 'CLOSE_CROSS_SHAPE'
+            result['events'].append({'kind': label, 'side': side, 'level': str(level), 'confirmation': 'UNCONFIRMED'})
+        elif failed:
+            result['events'].append({'kind': 'FAILED_BREAK_SHAPE', 'side': side, 'level': str(level), 'confirmation': 'UNCONFIRMED'})
+        elif (side == 'HIGH' and current['h'] > level >= current['c']) or (side == 'LOW' and current['l'] < level <= current['c']):
+            result['events'].append({'kind': 'WICK_REJECTION_SHAPE', 'side': side, 'level': str(level), 'confirmation': 'UNCONFIRMED'})
+    prior_ranges = [x['h'] - x['l'] for x in history[-21:-1]]
+    tolerance = statistics.median(prior_ranges) * Decimal('.25') if prior_ranges else Decimal(0)
+    if tolerance > 0:
+        for kind, pivots in (('RESISTANCE', highs[-24:]), ('SUPPORT', lows[-24:])):
+            groups = []
+            for p in sorted(Decimal(s['price']) for s in pivots):
+                if groups and p - groups[-1][0] <= tolerance:
+                    groups[-1].append(p)
+                else:
+                    groups.append([p])
+            for group in groups:
+                lo, hi = min(group), max(group)
+                touched = current['l'] <= hi and current['h'] >= lo
+                result['zones'].append({'kind': kind, 'lower': str(lo), 'upper': str(hi), 'pivot_count': len(group),
+                                        'current_range_intersects': touched, 'distance_from_close': str(current['c'] - (lo + hi) / 2),
+                                        'status': 'UNVERIFIED_HEURISTIC'})
+        result['zones'] = result['zones'][-24:]
+    if len(history) >= 13:
+        earlier = statistics.median(x['h'] - x['l'] for x in history[-13:-3])
+        recent = statistics.median(x['h'] - x['l'] for x in history[-3:])
+        if earlier > 0:
+            result['range_regime'] = 'COMPRESSION' if recent < earlier * Decimal('.5') else 'EXPANSION' if recent > earlier * Decimal('1.5') else 'MIXED'
+    if highs or lows:
+        result['status'] = 'AVAILABLE_UNVERIFIED'
+    return result
+
+
 def analyze_csv(csv_text, asset, market_type, period, as_of=None):
     with localcontext() as context:
         context.prec = 60
@@ -303,6 +360,7 @@ def _analyze_csv(csv_text, asset, market_type, period, as_of=None, *, allow_otc_
                 continue
             details = micro(candle, history)
             detected = patterns(candle, history)
+            prior_swings = list(swings)
             history.append(candle)
             if len(history) >= 5:
                 five = history[-5:]; pivot = five[2]
@@ -314,6 +372,7 @@ def _analyze_csv(csv_text, asset, market_type, period, as_of=None, *, allow_otc_
                             'reason': 'MARKET_NOT_VERIFIED', 'microstructure': details, 'patterns': detected,
                             'sequence': sequence(history), 'confirmed_swings': swings[-6:],
                             'context': structure_context(history, swings),
+                            'causal_context': causal_price_context(history, prior_swings),
                             'critical_gate_inventory': historical_gates(sequence_compromised=sequence_compromised),
                             'gates': [{'id':'MARKET_IDENTITY', 'status':'UNKNOWN', 'critical':True},
                                       {'id':'SOURCE_AND_COMPATIBILITY', 'status':'UNKNOWN', 'critical':True},
