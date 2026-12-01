@@ -6,6 +6,10 @@ on:
     paths:
       - 'android/**'
       - '.github/workflows/android-build.yml'
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-build.yml'
 
 permissions:
   contents: read
@@ -17,26 +21,41 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Set up JDK 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '17'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-      - name: Install SDK platform and build tools
-        run: sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
+      # GitHub's Ubuntu image already has the SDK and licenses. Avoid the deprecated
+      # setup action's redundant installation of legacy tools; install only if missing.
+      - name: Check Android SDK and required packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?GitHub-hosted runner did not provide ANDROID_HOME}"
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager" || { echo '::error::Android SDK command-line tools are unavailable on runner'; exit 1; }
+          missing=()
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar" || missing+=('platforms;android-35')
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt" || missing+=('build-tools;35.0.0')
+          if ((${#missing[@]})); then
+            bash android/ci/run-with-diagnostics.sh "$manager" "${missing[@]}"
+          fi
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          echo '::notice::Android SDK platform 35 and build-tools 35.0.0 available'
       - name: Validate wrapper and configure Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+        run: bash ci/run-with-diagnostics.sh ./gradlew --no-daemon --stacktrace :app:assembleDebug
       - name: Run local Android unit tests
         working-directory: android
-        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
+        run: bash ci/run-with-diagnostics.sh ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
       - name: Inspect APK and record metadata
         shell: bash
         run: |
@@ -45,29 +64,33 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           test -s "$apk"
           mkdir -p android/apk-artifact
-          cp "$apk" android/apk-artifact/app-debug.apk
+          cp "$apk" android/apk-artifact/STG-Analyzer-debug.apk
           "$tools/aapt" dump badging "$apk" > android/apk-artifact/badging.txt
           grep -F "package: name='com.stg.marketsync'" android/apk-artifact/badging.txt
+          grep -F 'application-debuggable' android/apk-artifact/badging.txt
           "$tools/aapt" dump permissions "$apk" | tee android/apk-artifact/permissions.txt
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee android/apk-artifact/signature.txt
-          (cd android/apk-artifact && sha256sum app-debug.apk > SHA256SUMS)
+          (cd android/apk-artifact && sha256sum STG-Analyzer-debug.apk > SHA256SUMS)
           {
             echo "Built UTC: $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
             echo "Git commit: $GITHUB_SHA"
+            echo 'Build variant: debug'
+            echo 'SDK platform: 35; build-tools: 35.0.0; JDK: 17; Gradle: 8.9'
             echo "APK size (bytes): $(stat -c %s "$apk")"
-            head -n 1 android/apk-artifact/badging.txt
+            grep -E "^(package:|sdkVersion:|targetSdkVersion:|native-code:)" android/apk-artifact/badging.txt
             cat android/apk-artifact/SHA256SUMS
           } | tee android/apk-artifact/build-info.txt
+          while IFS= read -r line; do echo "::notice::$line"; done < android/apk-artifact/build-info.txt
       - name: Upload debug APK and inspection metadata
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: market-sync-debug-apk
+          name: stg-android-debug-apk
           path: android/apk-artifact/
           if-no-files-found: error
           retention-days: 14
       - name: Upload Android unit test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-unit-test-reports
           path: |
