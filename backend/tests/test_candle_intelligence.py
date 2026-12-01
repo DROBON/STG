@@ -45,6 +45,26 @@ class CandleIntelligenceTests(unittest.TestCase):
         self.assertEqual(result['signal'], 'BLOCK')
         self.assertEqual(result['cycles'][-1]['gates'][0]['status'], 'UNKNOWN')
 
+    def test_flat_prior_median_never_passes_abnormal_range_gate(self):
+        rows = [row(i, '1', '1', '1', '1') for i in range(12)] + [row(12)]
+        result = analyze(rows)
+        gate = {g['id']: g['status'] for g in result['cycles'][-1]['gates']}
+        self.assertEqual(gate['ABNORMAL_RANGE'], 'UNKNOWN')
+        self.assertIsNone(result['cycles'][-1]['microstructure']['abnormal_range'])
+        self.assertEqual(result['signal'], 'BLOCK')
+
+    def test_abnormal_baseline_requires_ten_prior_nonzero_ranges(self):
+        initial = [row(i, '1', '1.1', '.9', '1') for i in range(10)]
+        result = analyze(initial + [row(10, '1', '2', '.5', '1')])
+        prior_gate = {g['id']: g['status'] for g in result['cycles'][9]['gates']}
+        last_gate = {g['id']: g['status'] for g in result['cycles'][10]['gates']}
+        self.assertEqual(prior_gate['ABNORMAL_RANGE'], 'UNKNOWN')
+        self.assertEqual(last_gate['ABNORMAL_RANGE'], 'FAIL')
+        self.assertTrue(result['cycles'][10]['microstructure']['abnormal_range'])
+        normal = analyze(initial + [row(10, '1', '1.1', '.9', '1')])
+        self.assertEqual({g['id']:g['status'] for g in normal['cycles'][10]['gates']}['ABNORMAL_RANGE'], 'PASS')
+        self.assertEqual(normal['signal'], 'BLOCK')
+
     def test_pattern_boundaries_and_no_direction_from_shapes(self):
         cases = [
             ([row(0,'1','1.1','0.4','1.02')], 'HAMMER_OR_BULLISH_PIN_SHAPE'),
@@ -64,6 +84,21 @@ class CandleIntelligenceTests(unittest.TestCase):
                 self.assertEqual(result['signal'], 'BLOCK')
         no_pin = analyze([row(0, '1','1.2','.8','1.15')])
         self.assertNotIn('HAMMER_OR_BULLISH_PIN_SHAPE', [p['name'] for p in no_pin['cycles'][0]['patterns']])
+
+    def test_multicandle_patterns_are_unconfirmed_and_prior_only(self):
+        examples = [
+            ([row(0,'1.3','1.4','.9','1'), row(1,'1.05','1.2','1.01','1.15'), row(2,'1.1','1.5','1.0','1.4')], 'THREE_INSIDE_UP_SHAPE'),
+            ([row(0,'1.3','1.4','.9','1'), row(1,'.9','.95','.85','.9'), row(2,'.9','1.3','.85','1.2')], 'MORNING_DOJI_STAR_SHAPE'),
+            ([row(0,'1','1.5','.9','1.4'), row(1,'1.3','1.35','1.1','1.2'), row(2,'1.3','1.35','1.1','1.2'), row(3,'1.3','1.35','1.1','1.2'), row(4,'1.2','1.7','1.1','1.6')], 'RISING_THREE_METHODS_SHAPE'),
+        ]
+        for rows, pattern in examples:
+            with self.subTest(pattern=pattern):
+                output = analyze(rows)
+                matches = [p for p in output['cycles'][-1]['patterns'] if p['name'] == pattern]
+                self.assertEqual(len(matches), 1)
+                self.assertFalse(matches[0]['directional_signal'])
+                self.assertEqual(matches[0]['confirmation'], 'UNCONFIRMED')
+                self.assertEqual(output['signal'], 'BLOCK')
 
     def test_gaps_duplicate_invalid_and_future_are_accounted(self):
         result = analyze([row(0), row(2), row(2), row(3, '1','0.5','.9','1.1'), row(5)],

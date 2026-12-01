@@ -24,10 +24,11 @@ class FloatingBubbleService : Service() {
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val freshnessCheck = object : Runnable {
         override fun run() {
-            val current = MarketState.current
+            val captured = MarketState.capture()
+            val current = captured.value
             if (current.pair.isNotEmpty() && (System.currentTimeMillis() - current.timestamp > 15000 ||
                     System.currentTimeMillis() < current.timestamp - 5000)) {
-                MarketState.update(MarketState.Snapshot(detection = "MARKET UNKNOWN · STALE", backend = "OFFLINE"))
+                MarketState.updateIfCurrent(captured, MarketState.Snapshot(detection = "MARKET UNKNOWN · STALE", backend = "OFFLINE"))
             }
             handler.postDelayed(this, 1000)
         }

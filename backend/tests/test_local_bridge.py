@@ -112,6 +112,28 @@ class StateTests(unittest.TestCase):
         self.assertEqual(state.status(now)['detection']['asset'], 'EUR/USD')
         self.assertEqual(state.update(event('GBP/USD', when=now + 1), now + 1)['detection']['asset'], 'GBP/USD')
 
+    def test_scanner_state_is_unverified_expiring_and_conflicts_clear_market(self):
+        state = State(); now = time.time()
+        seen = event(when=now); seen['scan_status'] = 'HEADER_OBSERVED_UNVERIFIED'
+        status = state.update(seen, now)
+        self.assertEqual(status['scanner']['status'], 'HEADER_OBSERVED_UNVERIFIED')
+        self.assertEqual(status['scanner']['verification'], 'UNVERIFIED')
+        self.assertEqual(state.status(now + TTL + 1)['scanner']['status'], 'STALE')
+        conflict = event(when=now + 1); conflict['scan_status'] = 'SCREEN_LOCKED'
+        status = state.update(conflict, now + 1)
+        self.assertEqual(status['detection']['asset'], '')
+        self.assertEqual(status['scanner']['status'], 'SCREEN_LOCKED')
+        self.assertEqual(status['signal'], 'WAIT')
+        invalid = event(when=now + 2); invalid['scan_status'] = 'LIVE_VERIFIED'
+        with self.assertRaises(ValueError): state.update(invalid, now + 2)
+
+    def test_legacy_scanner_reports_unreported_not_live(self):
+        state = State(); now = time.time()
+        status = state.update(event(when=now), now)
+        self.assertEqual(status['scanner']['status'], 'UNREPORTED')
+        self.assertEqual(status['scanner']['verification'], 'UNVERIFIED')
+        self.assertEqual(status['signal'], 'WAIT')
+
     def test_invalid_confidence_and_source_rejected(self):
         state = State(); now = time.time()
         for bad in [float('nan'), float('inf'), -1, 1.1, True, None]:

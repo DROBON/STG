@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 (async () => {
-  const ids = ['connection','bridge','pair','market-type','detection','observed','market-note','feed','price','signal','reason','updated'];
+  const ids = ['connection','bridge','scanner','pair','market-type','detection','observed','market-note','feed','price','signal','reason','updated'];
   const elements = Object.fromEntries(ids.map(id => [id, {
     textContent: '', innerHTML: '',
     classList: { items: new Set(), add(name) { this.items.add(name); }, remove(name) { this.items.delete(name); } }
@@ -20,12 +20,13 @@ const vm = require('node:vm');
   function response(status) { return {ok: true, status: 200, json: async () => ({status})}; }
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const observation = {detection: {asset: 'EUR/USD', market_type: 'NORMAL', status: 'UNVERIFIED', observed_at: '2026-01-01T00:00:00Z'},
-    reason: 'NO VERIFIED BROKER PRICE OR LIVE FEED', signal: 'CALL'};
+    scanner: {status: 'HEADER_OBSERVED_UNVERIFIED'}, reason: 'NO VERIFIED BROKER PRICE OR LIVE FEED', signal: 'CALL'};
   next = response(observation);
   vm.runInNewContext(fs.readFileSync(__dirname + '/dashboard.js', 'utf8'), ctx);
   await tick();
   assert.equal(elements.pair.textContent, 'EUR/USD');
   assert.equal(elements.detection.textContent, 'UNVERIFIED');
+  assert.equal(elements.scanner.textContent, 'HEADER OBSERVED UNVERIFIED');
   assert.equal(elements.signal.textContent, 'WAIT'); // Reject even a malformed CALL from the server.
 
   next = response({detection: {asset: 'EUR/USD', market_type: 'NORMAL', status: 'STALE'}, reason: 'STALE'});
@@ -40,6 +41,7 @@ const vm = require('node:vm');
   next = new Error('offline');
   interval(); await tick();
   assert.equal(elements.bridge.textContent, 'OFFLINE');
+  assert.equal(elements.scanner.textContent, 'UNAVAILABLE');
   assert.equal(elements.pair.textContent, 'Market unknown');
   assert.equal(elements.signal.textContent, 'WAIT');
 

@@ -26,6 +26,10 @@ PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
 MAX_BODY = 2048
 TTL = 15
 SESSION_TTL = 900
+SCAN_STATUSES = frozenset({'UNREPORTED', 'SCAN_STOPPED', 'SCAN_INTERRUPTED', 'SCREEN_LOCKED',
+                           'SCREEN_UNAVAILABLE', 'TARGET_NOT_FOREGROUND', 'SETTINGS_REQUIRED',
+                           'RESYNC_REQUIRED', 'HEADER_UNAVAILABLE', 'MARKET_NOT_DETECTED',
+                           'HEADER_OBSERVED_UNVERIFIED'})
 FRONTEND = Path(__file__).resolve().parent.parent / 'frontend'
 
 
@@ -61,11 +65,17 @@ class State:
             raise ValueError('invalid confidence')
         if event.get('source') != 'ACCESSIBILITY' or not isinstance(event.get('quotex_foreground'), bool):
             raise ValueError('invalid source')
+        scan_status = event.get('scan_status', 'UNREPORTED')
+        if not isinstance(scan_status, str) or scan_status not in SCAN_STATUSES:
+            raise ValueError('invalid scan status')
         asset, market_type = event.get('asset'), event.get('market_type')
         recognized = (event['quotex_foreground'] and event.get('status') == 'DETECTED' and
-                      isinstance(asset, str) and bool(PAIR.fullmatch(asset)) and market_type in ('NORMAL', 'OTC'))
+                      isinstance(asset, str) and bool(PAIR.fullmatch(asset)) and market_type in ('NORMAL', 'OTC') and
+                      scan_status in ('UNREPORTED', 'HEADER_OBSERVED_UNVERIFIED'))
         if not recognized:
             asset, market_type = '', 'UNKNOWN'
+            if scan_status == 'HEADER_OBSERVED_UNVERIFIED':
+                scan_status = 'MARKET_NOT_DETECTED'
         with self.lock:
             if timestamp < self.last_timestamp:
                 raise ValueError('out-of-order event')
@@ -73,14 +83,14 @@ class State:
             # Equal timestamps cannot establish which contradictory observation is newer.
             # Clear instead of letting a delayed event restore the previous market.
             if self.event and timestamp == self.last_timestamp and previous != (asset, market_type):
-                asset, market_type, recognized = '', 'UNKNOWN', False
+                asset, market_type, recognized, scan_status = '', 'UNKNOWN', False, 'RESYNC_REQUIRED'
             expired = bool(self.event and not -5 <= now - self.event['timestamp'] <= TTL)
             self.last_timestamp = timestamp
             changed = previous != (asset, market_type) or bool(expired and asset)
             if changed:
                 self.generation += 1
             self.event = {'asset': asset, 'market_type': market_type, 'timestamp': timestamp,
-                          'confidence': confidence if recognized else 0.0}
+                          'scan_status': scan_status, 'confidence': confidence if recognized else 0.0}
             if changed and self.history is not None:
                 try:
                     self.history.record(timestamp, asset, market_type, now)
@@ -128,6 +138,8 @@ class State:
                 'detection': {'asset': asset, 'market_type': kind,
                               'observed_at': dt.datetime.fromtimestamp(event['timestamp'], dt.timezone.utc).isoformat() if fresh and asset else None,
                               'status': 'UNVERIFIED' if asset else ('STALE' if event and not fresh else 'UNKNOWN')},
+                'scanner': {'status': event['scan_status'] if fresh else ('STALE' if event else 'UNAVAILABLE'),
+                            'source': 'ACCESSIBILITY' if fresh else '', 'verification': 'UNVERIFIED'},
                 'data_status': {'connected': False, 'fresh': False, 'source': '', 'status': 'UNAVAILABLE'},
                 'history_status': 'DISABLED' if self.history is None else ('ERROR' if self.history_error else 'ENABLED'),
                 'price': {'value': None, 'status': 'UNAVAILABLE'}}

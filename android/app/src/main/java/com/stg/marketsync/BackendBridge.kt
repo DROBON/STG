@@ -11,20 +11,23 @@ import javax.net.ssl.HttpsURLConnection
 /** HTTPS only. Serial/latest-only queue prevents reordered observations at server. */
 object BackendBridge {
     private val executor = Executors.newSingleThreadExecutor()
-    private var pending: Pair<Long, JSONObject>? = null
+    private data class Pending(val serial: Long, val json: JSONObject, val state: VersionedState.Capture<MarketState.Snapshot>)
+    private var pending: Pending? = null
     private var running = false
     private var serial = 0L
 
-    @Synchronized fun submit(context: Context, candidate: MarketHeaderParser.Candidate?, foreground: Boolean) {
+    @Synchronized fun submit(context: Context, candidate: MarketHeaderParser.Candidate?, foreground: Boolean,
+                             scanStatus: String = if (foreground) "MARKET_NOT_DETECTED" else "SCAN_STOPPED") {
         val now = Instant.now().toString()
         val data = JSONObject().put("asset", candidate?.pair ?: "")
             .put("market_type", candidate?.type ?: "UNKNOWN")
-            .put("confidence", if (candidate == null) 0.0 else 0.75)
+            .put("confidence", 0.0) // Not a measured recognition confidence.
             .put("source", "ACCESSIBILITY")
             .put("status", if (!foreground) "QUOTEX_BACKGROUND" else if (candidate == null) "MARKET_NOT_DETECTED" else "DETECTED")
+            .put("scan_status", scanStatus)
             .put("quotex_foreground", foreground).put("timestamp", now)
         serial += 1
-        pending = serial to data
+        pending = Pending(serial, data, MarketState.capture())
         if (!running) {
             running = true
             executor.execute { drain(context.applicationContext) }
@@ -56,29 +59,32 @@ object BackendBridge {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("X-Local-Token", token)
-                conn.outputStream.use { it.write(item.second.toString().toByteArray(Charsets.UTF_8)) }
+                conn.outputStream.use { it.write(item.json.toString().toByteArray(Charsets.UTF_8)) }
                 if (conn.responseCode !in 200..299) error("Bridge error")
                 val response = conn.inputStream.bufferedReader().use { it.readText() }
                 val state = JSONObject(response).optJSONObject("status")
-                val local = MarketState.current
+                val local = item.state.value
                 val detected = state?.optJSONObject("detection")
                 val matches = detected?.optString("asset") == local.pair && detected?.optString("market_type") == local.type
                 synchronized(this) {
-                    if (item.first == serial && matches) {
+                    if (item.serial == serial && matches) {
                         val data = state?.optJSONObject("data_status")
-                        val source = data?.optString("source", "")?.take(80) ?: ""
+                        val waitOnly = BridgeResponsePolicy.isWait(state?.optString("state"), state?.optString("signal"))
+                        val source = if (waitOnly) BridgeResponsePolicy.safeSource(data?.optString("source", "") ?: "") else ""
                         val dataState = when {
+                            !waitOnly -> "UNAVAILABLE"
                             data == null || !data.optBoolean("connected") -> "OFFLINE"
                             !data.optBoolean("fresh") -> "STALE"
                             else -> "FRESH (UNVERIFIED)"
                         }
-                        MarketState.update(local.copy(backend = state?.optString("state", "UNKNOWN") ?: "UNKNOWN",
+                        // Compare-and-set closes the gap between a UI market change and submit().
+                        MarketState.updateIfCurrent(item.state, local.copy(backend = if (waitOnly) "WAIT" else "INVALID BACKEND RESPONSE",
                             dataSource = source, dataStatus = dataState))
                     }
                 }
             } catch (_: Exception) {
                 synchronized(this) {
-                    if (item.first == serial) MarketState.update(MarketState.current.copy(backend = "DATA OFFLINE"))
+                    if (item.serial == serial) MarketState.updateIfCurrent(item.state, item.state.value.copy(backend = "DATA OFFLINE"))
                 }
             } finally { conn?.disconnect() }
         }

@@ -67,6 +67,10 @@ def micro(candle, previous):
     bodies = [abs(x['c'] - x['o']) for x in previous[-20:]]
     median_range = statistics.median(ranges) if ranges else None
     median_body = statistics.median(bodies) if bodies else None
+    wick_ranges = [max(x['h'] - max(x['o'], x['c']), min(x['o'], x['c']) - x['l']) for x in previous[-20:]]
+    median_wick = statistics.median(wick_ranges) if wick_ranges else None
+    prior_range = ranges[-1] if ranges else None
+    prior_body = bodies[-1] if bodies else None
     return {'open': str(o), 'high': str(h), 'low': str(l), 'close': str(c),
             'direction': 'BULLISH' if c > o else 'BEARISH' if c < o else 'NEUTRAL',
             'range': str(rng), 'body': str(body), 'upper_wick': str(upper), 'lower_wick': str(lower),
@@ -77,7 +81,12 @@ def micro(candle, previous):
             'relative_range_to_prior_median': ratio(rng, median_range) if median_range is not None else None,
             'relative_body_to_prior_median': ratio(body, median_body) if median_body is not None else None,
             'range_percentile_prior': str(sum(r <= rng for r in ranges) / len(ranges)) if ranges else None,
-            'abnormal_range': bool(len(ranges) >= 10 and median_range and rng > 4 * median_range),
+            'body_percentile_prior': str(sum(b <= body for b in bodies) / len(bodies)) if bodies else None,
+            'range_change_from_prior': str(rng - prior_range) if prior_range is not None else None,
+            'body_change_from_prior': str(body - prior_body) if prior_body is not None else None,
+            'lower_rejection_ratio': ratio(lower, rng), 'upper_rejection_ratio': ratio(upper, rng),
+            'abnormal_range': (rng > 4 * median_range) if len(ranges) >= 10 and median_range else None,
+            'abnormal_wick': (max(upper, lower) > 4 * median_wick) if len(wick_ranges) >= 10 and median_wick else None,
             'wick_imbalance': str(lower-upper)}
 
 
@@ -110,6 +119,10 @@ def patterns(current, previous):
             add('BEARISH_ENGULFING', 'bearish body strictly extends prior bullish body')
         if max(o,c) < max(p['o'],p['c']) and min(o,c) > min(p['o'],p['c']):
             add('HARAMI_BODY', 'current body strictly inside previous body; confirmation required')
+            if p['c'] < p['o'] and c > o:
+                add('BULLISH_HARAMI_SHAPE', 'bullish body strictly inside preceding bearish body')
+            if p['c'] > p['o'] and c < o:
+                add('BEARISH_HARAMI_SHAPE', 'bearish body strictly inside preceding bullish body')
         if h < p['h'] and l > p['l']: add('INSIDE_BAR', 'entire range strictly within prior range')
         if h > p['h'] and l < p['l']: add('OUTSIDE_BAR', 'entire range strictly exceeds prior range')
         midpoint = (p['o'] + p['c']) / 2
@@ -125,6 +138,10 @@ def patterns(current, previous):
             add('BULLISH_COUNTERATTACK_EXACT', 'opposing body closes exactly match')
         if p['c'] > p['o'] and c < o and c == p['c']:
             add('BEARISH_COUNTERATTACK_EXACT', 'opposing body closes exactly match')
+        if rng and p['c'] < p['o'] and c > o and l > p['h'] and body >= rng * Decimal('.5'):
+            add('BULLISH_KICKER_SHAPE', 'bullish strong body and full gap above previous bearish range')
+        if rng and p['c'] > p['o'] and c < o and h < p['l'] and body >= rng * Decimal('.5'):
+            add('BEARISH_KICKER_SHAPE', 'bearish strong body and full gap below previous bullish range')
     if len(previous) >= 2:
         a, b = previous[-2:]
         if all(x['c'] > x['o'] for x in (a,b,current)) and a['c'] < b['c'] < c:
@@ -133,16 +150,35 @@ def patterns(current, previous):
             add('THREE_FALLING_BEARISH_CANDLES', 'three bearish candles with falling closes; not Three Crows confirmation')
         middle_range = b['h'] - b['l']
         small_middle = middle_range > 0 and abs(b['c'] - b['o']) <= middle_range * Decimal('.3')
+        middle_doji = middle_range > 0 and abs(b['c'] - b['o']) <= middle_range * Decimal('.1')
         if a['c'] < a['o'] and small_middle and b['c'] < a['c'] and c > o and c > (a['o']+a['c'])/2:
             add('MORNING_STAR_SHAPE', 'bearish first, small lower middle, bullish third closes beyond first body midpoint')
+            if middle_doji: add('MORNING_DOJI_STAR_SHAPE', 'morning star shape with middle body <= 10% of its range')
         if a['c'] > a['o'] and small_middle and b['c'] > a['c'] and c < o and c < (a['o']+a['c'])/2:
             add('EVENING_STAR_SHAPE', 'bullish first, small higher middle, bearish third closes below first body midpoint')
+            if middle_doji: add('EVENING_DOJI_STAR_SHAPE', 'evening star shape with middle body <= 10% of its range')
+        inside = max(b['o'], b['c']) < max(a['o'], a['c']) and min(b['o'], b['c']) > min(a['o'], a['c'])
+        if inside and a['c'] < a['o'] and b['c'] > b['o'] and c > o and c > a['o']:
+            add('THREE_INSIDE_UP_SHAPE', 'bullish harami followed by bullish close above first open')
+        if inside and a['c'] > a['o'] and b['c'] < b['o'] and c < o and c < a['o']:
+            add('THREE_INSIDE_DOWN_SHAPE', 'bearish harami followed by bearish close below first open')
+        if a['c'] < a['o'] and b['c'] > b['o'] and b['o'] <= a['c'] and b['c'] >= a['o'] and (b['o'] < a['c'] or b['c'] > a['o']) and c > o and c > b['c']:
+            add('THREE_OUTSIDE_UP_SHAPE', 'bullish engulfing followed by bullish higher close')
+        if a['c'] > a['o'] and b['c'] < b['o'] and b['o'] >= a['c'] and b['c'] <= a['o'] and (b['o'] > a['c'] or b['c'] < a['o']) and c < o and c < b['c']:
+            add('THREE_OUTSIDE_DOWN_SHAPE', 'bearish engulfing followed by bearish lower close')
         ranges = [x['h'] - x['l'] for x in (a,b,current)]
         strong = all(r > 0 and abs(x['c']-x['o']) >= r * Decimal('.5') for x,r in zip((a,b,current), ranges))
         if strong and all(x['c'] > x['o'] for x in (a,b,current)) and a['c'] < b['c'] < c and a['o'] < b['o'] < a['c'] and b['o'] < o < b['c']:
             add('THREE_WHITE_SOLDIERS_SHAPE', 'three strong bullish bodies with rising closes and opens inside previous body')
         if strong and all(x['c'] < x['o'] for x in (a,b,current)) and a['c'] > b['c'] > c and a['c'] < b['o'] < a['o'] and b['c'] < o < b['o']:
             add('THREE_BLACK_CROWS_SHAPE', 'three strong bearish bodies with falling closes and opens inside previous body')
+    if len(previous) >= 4:
+        first, *middle = previous[-4:]
+        inside = all(x['h'] <= first['h'] and x['l'] >= first['l'] for x in middle)
+        if inside and first['c'] > first['o'] and all(x['c'] < x['o'] for x in middle) and c > o and c > first['h']:
+            add('RISING_THREE_METHODS_SHAPE', 'bullish first, three bearish bars inside first range, bullish close above first high')
+        if inside and first['c'] < first['o'] and all(x['c'] > x['o'] for x in middle) and c < o and c < first['l']:
+            add('FALLING_THREE_METHODS_SHAPE', 'bearish first, three bullish bars inside first range, bearish close below first low')
     return found
 
 
@@ -279,7 +315,7 @@ def _analyze_csv(csv_text, asset, market_type, period, as_of=None):
                                       {'id':'OTC_EXCLUSION', 'status':'UNKNOWN', 'critical':True},
                                       {'id':'CANDLE_OHLC', 'status':'PASS', 'critical':True},
                                       {'id':'SEQUENCE_INTEGRITY', 'status':'FAIL' if sequence_compromised else 'PASS', 'critical':True},
-                                      {'id':'ABNORMAL_RANGE', 'status':'UNKNOWN' if len(history) <= 10 else ('FAIL' if details['abnormal_range'] else 'PASS'), 'critical':True}]})
+                                      {'id':'ABNORMAL_RANGE', 'status':'UNKNOWN' if details['abnormal_range'] is None else ('FAIL' if details['abnormal_range'] else 'PASS'), 'critical':True}]})
         except (ValueError, TypeError, OverflowError) as exc:
             if str(exc).startswith('too many expected cycles'):
                 raise

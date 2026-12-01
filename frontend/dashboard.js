@@ -7,6 +7,7 @@
     el('connection').classList.remove('online');
     el('connection').innerHTML = '<span class="dot"></span> OFFLINE';
     el('bridge').textContent = 'OFFLINE';
+    el('scanner').textContent = 'UNAVAILABLE';
     el('pair').textContent = 'Market unknown';
     el('market-type').textContent = 'UNKNOWN';
     el('detection').textContent = 'UNKNOWN';
@@ -37,6 +38,11 @@
       el('connection').classList.add('online');
       el('connection').innerHTML = '<span class="dot"></span> CONNECTED';
       el('bridge').textContent = 'CONNECTED';
+      const scan = status.scanner && typeof status.scanner.status === 'string' ? status.scanner.status : 'UNAVAILABLE';
+      const knownScanStates = ['UNREPORTED', 'SCAN_STOPPED', 'SCAN_INTERRUPTED', 'SCREEN_LOCKED', 'SCREEN_UNAVAILABLE',
+        'TARGET_NOT_FOREGROUND', 'SETTINGS_REQUIRED', 'RESYNC_REQUIRED', 'HEADER_UNAVAILABLE', 'MARKET_NOT_DETECTED',
+        'HEADER_OBSERVED_UNVERIFIED', 'STALE', 'UNAVAILABLE'];
+      el('scanner').textContent = knownScanStates.includes(scan) ? scan.replace(/_/g, ' ') : 'UNAVAILABLE';
       el('pair').textContent = recognized ? detection.asset : 'Market unknown';
       el('market-type').textContent = recognized ? detection.market_type : 'UNKNOWN';
       el('detection').textContent = recognized ? 'UNVERIFIED' : (detection.status === 'STALE' ? 'STALE' : 'UNKNOWN');
