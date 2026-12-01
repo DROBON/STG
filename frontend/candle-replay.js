@@ -1,0 +1,54 @@
+(() => {
+  'use strict';
+  const form = document.getElementById('replay-form');
+  const status = document.getElementById('replay-status');
+  const list = document.getElementById('replay-cycles');
+  let requestVersion = 0;
+  let controller = null;
+  function clear(message) { list.replaceChildren(); status.textContent = message; }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      requestVersion++;
+      if (controller) controller.abort();
+      clear('Replay cleared while in background. Imported file is not stored.');
+    }
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (controller) controller.abort();
+    const version = ++requestVersion;
+    const current = new AbortController();
+    controller = current;
+    const timer = setTimeout(() => current.abort(), 10000);
+    clear('Analyzing historical import locally…');
+    try {
+      const file = document.getElementById('replay-file').files[0];
+      const asset = document.getElementById('replay-asset').value.trim();
+      const period = Number(document.getElementById('replay-period').value);
+      if (!file || file.size > 100000 || !/^[A-Z]{3}\/[A-Z]{3,4}$/.test(asset) || !Number.isInteger(period) || period < 1 || period > 86400) throw new Error('invalid input');
+      const csv = await file.text();
+      if (document.hidden || version !== requestVersion) return;
+      const response = await fetch('/api/dashboard/candle-replay', {method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: current.signal,
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({csv, asset, market_type: 'NORMAL', period_seconds: period})});
+      if (!response.ok) throw new Error('replay unavailable');
+      const data = (await response.json()).research;
+      if (document.hidden || version !== requestVersion) return;
+      if (!data || data.signal !== 'BLOCK' || data.source_status !== 'UNVERIFIED_IMPORT' || !Array.isArray(data.cycles) || !data.counts) throw new Error('invalid response');
+      list.replaceChildren();
+      for (const cycle of data.cycles.slice(0, 2000)) {
+        const line = document.createElement('li');
+        const meta = cycle.microstructure;
+        const names = Array.isArray(cycle.patterns) ? cycle.patterns.map(p => String(p.name).slice(0, 60)).join(', ') : '';
+        line.textContent = `${cycle.timestamp || 'Unknown time'} · ${cycle.cycle || 'INVALID'} · BLOCK · ${cycle.reason || ''}` +
+          (meta ? ` · ${meta.direction} · body ${meta.body} · upper/lower wick ${meta.upper_wick}/${meta.lower_wick}` : '') + (names ? ` · unconfirmed: ${names}` : '');
+        list.append(line);
+      }
+      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Not live, not trading advice.`;
+    } catch (_) {
+      if (!document.hidden && version === requestVersion) clear('Import failed or unavailable. Verify CSV, size, pair and timeframe; OTC is blocked.');
+    } finally {
+      clearTimeout(timer);
+      if (version === requestVersion) controller = null;
+    }
+  });
+})();

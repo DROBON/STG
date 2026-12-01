@@ -204,6 +204,27 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(json.loads(stale)['status']['detection']['status'], 'STALE')
         self.assertEqual(json.loads(stale)['status']['detection']['asset'], '')
 
+    def test_historical_replay_is_authenticated_and_cannot_activate_signal(self):
+        path = '/api/dashboard/candle-replay'
+        origin = f'https://127.0.0.1:{self.server.server_port}'
+        data = {'csv': 'datetime,open,high,low,close\n2026-01-01T00:00:00Z,1,2,0.5,1.1\n',
+                'asset': 'EUR/USD', 'market_type': 'NORMAL', 'period_seconds': 60}
+        body = json.dumps(data)
+        headers = {'Origin': origin, 'Content-Type': 'application/json'}
+        self.assertEqual(self.raw_call('POST', path, body, headers)[0], 403)
+        _, result, _ = self.login()
+        headers['Cookie'] = result['Set-Cookie'].split(';', 1)[0]
+        self.assertEqual(self.raw_call('POST', path, body, {**headers, 'Origin': 'https://evil.example'})[0], 403)
+        code, _, raw = self.raw_call('POST', path, body, headers)
+        self.assertEqual(code, 200)
+        replay = json.loads(raw)['research']
+        self.assertEqual(replay['signal'], 'BLOCK')
+        self.assertEqual(replay['source_status'], 'UNVERIFIED_IMPORT')
+        self.assertEqual(self.server.state.status()['signal'], 'WAIT')
+        data['market_type'] = 'OTC'
+        self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 400)
+        self.assertEqual(self.raw_call('POST', path, 'a' * 128001, headers)[0], 400)
+
     def test_optional_history_requires_auth_and_contains_only_unverified_observations(self):
         from backend.detection_history import DetectionHistory
         history = DetectionHistory(self.config / 'detection-history.sqlite3')

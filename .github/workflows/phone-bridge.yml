@@ -35,5 +35,7 @@ jobs:
         run: |
           node --check frontend/dashboard.js
           node --check frontend/history.js
+          node --check frontend/candle-replay.js
           node frontend/test-dashboard.js
           node frontend/test-history.js
+          node frontend/test-candle-replay.js

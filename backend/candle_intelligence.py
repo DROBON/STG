@@ -1,0 +1,295 @@
+"""Bounded, candle-only historical replay. Never produces actionable signals.
+
+All inputs are unverified user-supplied data, not an authorized live feed.
+Every submitted row gets an analysis, incomplete or invalid record; missing
+expected timestamps are recorded without inventing OHLC. No future candle is
+used for a decision at the current close.
+"""
+import csv
+import datetime as dt
+from decimal import Decimal, InvalidOperation, localcontext
+import io
+import itertools
+import re
+import statistics
+
+VERSION = 'candle-research-0.1'
+PAIR = re.compile(r'^[A-Z]{3}/[A-Z]{3,4}$')
+MAX_ROWS = 500
+MAX_CYCLES = 2000
+
+
+def timestamp(value):
+    if not isinstance(value, str) or len(value) > 40:
+        raise ValueError('invalid timestamp')
+    try:
+        parsed = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError('timezone required')
+        return parsed.astimezone(dt.timezone.utc)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError('invalid timezone-aware timestamp') from exc
+
+
+def price(value):
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)) or len(str(value)) > 40:
+        raise ValueError('invalid price')
+    try:
+        v = Decimal(str(value))
+        if not v.is_finite() or v <= 0 or not -12 <= v.adjusted() <= 12 or v.as_tuple().exponent < -20 or len(v.as_tuple().digits) > 30:
+            raise ValueError('price out of supported range/precision')
+        return v
+    except InvalidOperation as exc:
+        raise ValueError('invalid price') from exc
+
+
+def parse_row(row, period):
+    if not isinstance(row, dict):
+        raise ValueError('invalid row')
+    stamp = timestamp(row.get('datetime'))
+    if stamp.microsecond or stamp.timestamp() % period:
+        raise ValueError('timestamp is not timeframe aligned')
+    op, high, low, close = (price(row.get(k)) for k in ('open', 'high', 'low', 'close'))
+    if high < max(op, low, close) or low > min(op, high, close):
+        raise ValueError('invalid OHLC relationships')
+    return {'t': stamp, 'o': op, 'h': high, 'l': low, 'c': close}
+
+
+def ratio(a, b):
+    return str(a / b) if b else None
+
+
+def micro(candle, previous):
+    o, h, l, c = (candle[k] for k in ('o', 'h', 'l', 'c'))
+    rng, body = h - l, abs(c - o)
+    upper, lower = h - max(o, c), min(o, c) - l
+    ranges = [x['h'] - x['l'] for x in previous[-20:]]
+    bodies = [abs(x['c'] - x['o']) for x in previous[-20:]]
+    median_range = statistics.median(ranges) if ranges else None
+    median_body = statistics.median(bodies) if bodies else None
+    return {'open': str(o), 'high': str(h), 'low': str(l), 'close': str(c),
+            'direction': 'BULLISH' if c > o else 'BEARISH' if c < o else 'NEUTRAL',
+            'range': str(rng), 'body': str(body), 'upper_wick': str(upper), 'lower_wick': str(lower),
+            'body_range_ratio': ratio(body, rng), 'upper_range_ratio': ratio(upper, rng),
+            'lower_range_ratio': ratio(lower, rng), 'upper_body_ratio': ratio(upper, body),
+            'lower_body_ratio': ratio(lower, body), 'close_location': ratio(c-l, rng),
+            'open_location': ratio(o-l, rng),
+            'relative_range_to_prior_median': ratio(rng, median_range) if median_range is not None else None,
+            'relative_body_to_prior_median': ratio(body, median_body) if median_body is not None else None,
+            'range_percentile_prior': str(sum(r <= rng for r in ranges) / len(ranges)) if ranges else None,
+            'abnormal_range': bool(len(ranges) >= 10 and median_range and rng > 4 * median_range),
+            'wick_imbalance': str(lower-upper)}
+
+
+def patterns(current, previous):
+    o, h, l, c = (current[k] for k in ('o', 'h', 'l', 'c'))
+    rng, body = h-l, abs(c-o)
+    upper, lower = h-max(o,c), min(o,c)-l
+    found = []
+    def add(name, rule):
+        found.append({'name': name, 'rule': rule, 'confirmation': 'UNCONFIRMED', 'directional_signal': False})
+    if rng:
+        if body <= rng * Decimal('.1'):
+            add('DOJI', 'body <= 10% of range')
+            if lower >= rng * Decimal('.6') and upper <= rng * Decimal('.1'): add('DRAGONFLY_DOJI', 'long lower wick, small upper wick')
+            if upper >= rng * Decimal('.6') and lower <= rng * Decimal('.1'): add('GRAVESTONE_DOJI', 'long upper wick, small lower wick')
+            if upper >= rng * Decimal('.3') and lower >= rng * Decimal('.3'): add('LONG_LEGGED_DOJI', 'both wicks >= 30% of range')
+        if body <= rng * Decimal('.35') and lower >= rng * Decimal('.6') and upper <= rng * Decimal('.2'):
+            add('HAMMER_OR_BULLISH_PIN_SHAPE', 'lower wick >= 60%, upper wick <= 20%, body <= 35%; context required')
+        if body <= rng * Decimal('.35') and upper >= rng * Decimal('.6') and lower <= rng * Decimal('.2'):
+            add('SHOOTING_STAR_OR_BEARISH_PIN_SHAPE', 'upper wick >= 60%, lower wick <= 20%, body <= 35%; context required')
+        if body >= rng * Decimal('.9'):
+            add('BULLISH_MARUBOZU' if c > o else 'BEARISH_MARUBOZU', 'body >= 90% of range')
+        if body <= rng * Decimal('.3') and upper >= rng * Decimal('.2') and lower >= rng * Decimal('.2'):
+            add('SPINNING_TOP', 'small body with wicks on both sides')
+    if previous:
+        p = previous[-1]
+        if p['c'] < p['o'] and c > o and o <= p['c'] and c >= p['o'] and (o < p['c'] or c > p['o']):
+            add('BULLISH_ENGULFING', 'bullish body strictly extends prior bearish body')
+        if p['c'] > p['o'] and c < o and o >= p['c'] and c <= p['o'] and (o > p['c'] or c < p['o']):
+            add('BEARISH_ENGULFING', 'bearish body strictly extends prior bullish body')
+        if max(o,c) < max(p['o'],p['c']) and min(o,c) > min(p['o'],p['c']):
+            add('HARAMI_BODY', 'current body strictly inside previous body; confirmation required')
+        if h < p['h'] and l > p['l']: add('INSIDE_BAR', 'entire range strictly within prior range')
+        if h > p['h'] and l < p['l']: add('OUTSIDE_BAR', 'entire range strictly exceeds prior range')
+        midpoint = (p['o'] + p['c']) / 2
+        if p['c'] < p['o'] and c > o and o < p['l'] and midpoint < c < p['o']:
+            add('PIERCING_LINE', 'gap below previous low, bullish close above prior body midpoint but below prior open')
+        if p['c'] > p['o'] and c < o and o > p['h'] and p['o'] < c < midpoint:
+            add('DARK_CLOUD_COVER', 'gap above previous high, bearish close below prior body midpoint but above prior open')
+        if p['c'] < p['o'] and c > o and l == p['l']:
+            add('TWEEZER_BOTTOM_EXACT', 'opposing candles with exactly equal lows')
+        if p['c'] > p['o'] and c < o and h == p['h']:
+            add('TWEEZER_TOP_EXACT', 'opposing candles with exactly equal highs')
+        if p['c'] < p['o'] and c > o and c == p['c']:
+            add('BULLISH_COUNTERATTACK_EXACT', 'opposing body closes exactly match')
+        if p['c'] > p['o'] and c < o and c == p['c']:
+            add('BEARISH_COUNTERATTACK_EXACT', 'opposing body closes exactly match')
+    if len(previous) >= 2:
+        a, b = previous[-2:]
+        if all(x['c'] > x['o'] for x in (a,b,current)) and a['c'] < b['c'] < c:
+            add('THREE_RISING_BULLISH_CANDLES', 'three bullish candles with rising closes; not Three Soldiers confirmation')
+        if all(x['c'] < x['o'] for x in (a,b,current)) and a['c'] > b['c'] > c:
+            add('THREE_FALLING_BEARISH_CANDLES', 'three bearish candles with falling closes; not Three Crows confirmation')
+        middle_range = b['h'] - b['l']
+        small_middle = middle_range > 0 and abs(b['c'] - b['o']) <= middle_range * Decimal('.3')
+        if a['c'] < a['o'] and small_middle and b['c'] < a['c'] and c > o and c > (a['o']+a['c'])/2:
+            add('MORNING_STAR_SHAPE', 'bearish first, small lower middle, bullish third closes beyond first body midpoint')
+        if a['c'] > a['o'] and small_middle and b['c'] > a['c'] and c < o and c < (a['o']+a['c'])/2:
+            add('EVENING_STAR_SHAPE', 'bullish first, small higher middle, bearish third closes below first body midpoint')
+        ranges = [x['h'] - x['l'] for x in (a,b,current)]
+        strong = all(r > 0 and abs(x['c']-x['o']) >= r * Decimal('.5') for x,r in zip((a,b,current), ranges))
+        if strong and all(x['c'] > x['o'] for x in (a,b,current)) and a['c'] < b['c'] < c and a['o'] < b['o'] < a['c'] and b['o'] < o < b['c']:
+            add('THREE_WHITE_SOLDIERS_SHAPE', 'three strong bullish bodies with rising closes and opens inside previous body')
+        if strong and all(x['c'] < x['o'] for x in (a,b,current)) and a['c'] > b['c'] > c and a['c'] < b['o'] < a['o'] and b['c'] < o < b['o']:
+            add('THREE_BLACK_CROWS_SHAPE', 'three strong bearish bodies with falling closes and opens inside previous body')
+    return found
+
+
+def sequence(candles):
+    out = {}
+    for n in (2, 3, 5, 10, 20, 30):
+        if len(candles) < n:
+            out[str(n)] = {'status': 'INSUFFICIENT'}; continue
+        window = candles[-n:]
+        directions = [1 if x['c'] > x['o'] else -1 if x['c'] < x['o'] else 0 for x in window]
+        out[str(n)] = {'status': 'AVAILABLE', 'bullish': directions.count(1), 'bearish': directions.count(-1),
+                       'neutral': directions.count(0), 'alternations': sum(a*b == -1 for a,b in zip(directions,directions[1:])),
+                       'net_close_change': str(window[-1]['c'] - window[0]['c']),
+                       'total_range': str(max(x['h'] for x in window)-min(x['l'] for x in window))}
+    return out
+
+
+def structure_context(history, swings):
+    """Only already-confirmed pivots; descriptive heuristics, not trading rules."""
+    highs = [s for s in swings if s['kind'] == 'SWING_HIGH']
+    lows = [s for s in swings if s['kind'] == 'SWING_LOW']
+    structure = 'INSUFFICIENT'
+    if len(highs) >= 2 and len(lows) >= 2:
+        hh = Decimal(highs[-1]['price']) > Decimal(highs[-2]['price'])
+        hl = Decimal(lows[-1]['price']) > Decimal(lows[-2]['price'])
+        lh = Decimal(highs[-1]['price']) < Decimal(highs[-2]['price'])
+        ll = Decimal(lows[-1]['price']) < Decimal(lows[-2]['price'])
+        structure = 'UP_STRUCTURE' if hh and hl else 'DOWN_STRUCTURE' if lh and ll else 'TRANSITION_OR_RANGE'
+    breakout = []
+    if len(history) >= 2:
+        prev, now = history[-2:]
+        if highs:
+            level = Decimal(highs[-1]['price'])
+            if prev['c'] <= level and now['c'] > level: breakout.append('CLOSE_ABOVE_CONFIRMED_HIGH')
+            elif now['h'] > level and now['c'] <= level: breakout.append('WICK_ABOVE_HIGH_WITHOUT_CLOSE')
+        if lows:
+            level = Decimal(lows[-1]['price'])
+            if prev['c'] >= level and now['c'] < level: breakout.append('CLOSE_BELOW_CONFIRMED_LOW')
+            elif now['l'] < level and now['c'] >= level: breakout.append('WICK_BELOW_LOW_WITHOUT_CLOSE')
+    regime = 'INSUFFICIENT'
+    if len(history) >= 10:
+        w = history[-10:]
+        ds = [1 if c['c'] > c['o'] else -1 if c['c'] < c['o'] else 0 for c in w]
+        total = sum(c['h'] - c['l'] for c in w)
+        displacement = (w[-1]['c'] - w[0]['c']) / total if total else Decimal(0)
+        changes = sum(a*b == -1 for a,b in zip(ds,ds[1:]))
+        regime = ('DIRECTIONAL_UP' if displacement > Decimal('.35') and ds.count(1) >= 6 else
+                  'DIRECTIONAL_DOWN' if displacement < Decimal('-.35') and ds.count(-1) >= 6 else
+                  'CHOPPY' if changes >= 6 else 'SIDEWAYS_OR_MIXED')
+    return {'structure':structure, 'regime':regime, 'breakout_observations':breakout,
+            'latest_confirmed_high':highs[-1] if highs else None,
+            'latest_confirmed_low':lows[-1] if lows else None,
+            'note':'Heuristic descriptions, not verified zones, BOS/CHoCH, or signals.'}
+
+
+def analyze_csv(csv_text, asset, market_type, period, as_of=None):
+    with localcontext() as context:
+        context.prec = 60
+        return _analyze_csv(csv_text, asset, market_type, period, as_of)
+
+
+def _analyze_csv(csv_text, asset, market_type, period, as_of=None):
+    if market_type == 'OTC':
+        raise ValueError('OTC_MARKET_BLOCKED')
+    if market_type != 'NORMAL' or not isinstance(asset, str) or not PAIR.fullmatch(asset):
+        raise ValueError('MARKET_NOT_VERIFIED')
+    if isinstance(period, bool) or not isinstance(period, int) or not 1 <= period <= 86400:
+        raise ValueError('invalid timeframe')
+    if not isinstance(csv_text, str) or len(csv_text.encode('utf-8')) > 100000:
+        raise ValueError('CSV too large')
+    cutoff = timestamp(as_of) if as_of is not None else dt.datetime.now(dt.timezone.utc)
+    reader = csv.DictReader(io.StringIO(csv_text, newline=''))
+    required = {'datetime','open','high','low','close'}
+    if not reader.fieldnames or len(reader.fieldnames) != len(set(reader.fieldnames)) or not required <= set(reader.fieldnames):
+        raise ValueError('CSV requires unique datetime,open,high,low,close columns')
+    rows = list(itertools.islice(reader, MAX_ROWS + 1))
+    if not rows or len(rows) > MAX_ROWS:
+        raise ValueError('CSV must contain 1 to 500 rows')
+    records, history, swings = [], [], []
+    last = None
+    sequence_compromised = False
+    for index, row in enumerate(rows, 2):
+        t = None
+        try:
+            t = timestamp(row.get('datetime'))
+            if t.microsecond or t.timestamp() % period:
+                raise ValueError('timestamp is not timeframe aligned')
+            if last and t <= last:
+                raise ValueError('duplicate or out-of-order timestamp')
+            if last:
+                missing = int((t - last).total_seconds() // period) - 1
+                if len(records) + missing + 1 > MAX_CYCLES:
+                    raise ValueError('too many expected cycles; narrow the requested range')
+                if missing:
+                    sequence_compromised = True
+                    for j in range(1, missing + 1):
+                        expected = last + dt.timedelta(seconds=period*j)
+                        closed = expected + dt.timedelta(seconds=period) <= cutoff
+                        records.append({'timestamp': expected.isoformat(),
+                                        'cycle': 'MISSED' if closed else 'INCOMPLETE', 'decision': 'BLOCK',
+                                        'reason': 'MISSING_CANDLE' if closed else 'CANDLE_NOT_CLOSED_NO_DATA'})
+                    history, swings = [], []
+            elif len(records) + 1 > MAX_CYCLES:
+                raise ValueError('too many expected cycles; narrow the requested range')
+            last = t
+            if None in row:
+                raise ValueError('extra CSV columns')
+            if ('asset' in row and row['asset'] != asset) or ('market_type' in row and row['market_type'] != market_type):
+                raise ValueError('row market identity mismatch')
+            if 'timeframe_seconds' in row and row['timeframe_seconds'] != str(period):
+                raise ValueError('row timeframe mismatch')
+            candle = parse_row(row, period)
+            if t + dt.timedelta(seconds=period) > cutoff:
+                records.append({'row': index, 'timestamp': t.isoformat(), 'cycle': 'INCOMPLETE',
+                                'decision': 'BLOCK', 'reason': 'CANDLE_NOT_CLOSED'})
+                history, swings = [], []
+                continue
+            details = micro(candle, history)
+            detected = patterns(candle, history)
+            history.append(candle)
+            if len(history) >= 5:
+                five = history[-5:]; pivot = five[2]
+                for key, kind, pred in (('h', 'SWING_HIGH', lambda a,b:a>b), ('l', 'SWING_LOW', lambda a,b:a<b)):
+                    if all(pred(pivot[key], x[key]) for x in (five[0],five[1],five[3],five[4])):
+                        swings.append({'kind':kind, 'price':str(pivot[key]), 'pivot_at':pivot['t'].isoformat(),
+                                       'confirmed_at':t.isoformat(), 'confirmation_delay_bars':2})
+            records.append({'row': index, 'timestamp': t.isoformat(), 'cycle': 'ANALYZED', 'decision': 'BLOCK',
+                            'reason': 'MARKET_NOT_VERIFIED', 'microstructure': details, 'patterns': detected,
+                            'sequence': sequence(history), 'confirmed_swings': swings[-6:],
+                            'context': structure_context(history, swings),
+                            'gates': [{'id':'MARKET_IDENTITY', 'status':'UNKNOWN', 'critical':True},
+                                      {'id':'SOURCE_AND_COMPATIBILITY', 'status':'UNKNOWN', 'critical':True},
+                                      {'id':'LIVE_FRESHNESS', 'status':'UNKNOWN', 'critical':True},
+                                      {'id':'OTC_EXCLUSION', 'status':'UNKNOWN', 'critical':True},
+                                      {'id':'CANDLE_OHLC', 'status':'PASS', 'critical':True},
+                                      {'id':'SEQUENCE_INTEGRITY', 'status':'FAIL' if sequence_compromised else 'PASS', 'critical':True},
+                                      {'id':'ABNORMAL_RANGE', 'status':'UNKNOWN' if len(history) <= 10 else ('FAIL' if details['abnormal_range'] else 'PASS'), 'critical':True}]})
+        except (ValueError, TypeError, OverflowError) as exc:
+            if str(exc).startswith('too many expected cycles'):
+                raise
+            records.append({'row': index, 'timestamp': t.isoformat() if t is not None else None,
+                            'cycle':'INVALID', 'decision':'BLOCK', 'reason':str(exc)})
+            sequence_compromised = True
+            history, swings = [], []
+    counts = {kind: sum(x['cycle'] == kind for x in records) for kind in ('ANALYZED','MISSED','INCOMPLETE','INVALID')}
+    return {'engine_version': VERSION, 'source_status':'UNVERIFIED_IMPORT', 'asset_claim':asset,
+            'market_type_claim':market_type, 'timeframe_seconds':period, 'as_of_utc':cutoff.isoformat(),
+            'signal':'BLOCK', 'reason':'MARKET_NOT_VERIFIED', 'submitted_rows':len(rows),
+            'counts':counts, 'cycles':records,
+            'limitations':'Historical user input is not verified live, broker-compatible, a trading signal, or proof of profitability.'}

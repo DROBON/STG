@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Offline unverified candle replay; never a live signal or trading tool."""
+import argparse
+import json
+from pathlib import Path
+if __package__:
+    from .candle_intelligence import analyze_csv
+else:
+    from candle_intelligence import analyze_csv
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('csv', type=Path)
+    p.add_argument('--asset', required=True)
+    p.add_argument('--market-type', choices=('NORMAL', 'OTC'), required=True)
+    p.add_argument('--period-seconds', type=int, required=True)
+    p.add_argument('--as-of', required=True, help='timezone-aware replay cutoff')
+    args = p.parse_args()
+    try:
+        with args.csv.open('rb') as f:
+            raw = f.read(100001)
+        if len(raw) > 100000:
+            raise ValueError('CSV too large')
+        report = analyze_csv(raw.decode('utf-8-sig'), args.asset, args.market_type, args.period_seconds, args.as_of)
+    except (OSError, UnicodeError, ValueError) as exc:
+        p.error(str(exc))
+    print(json.dumps(report, indent=2, ensure_ascii=True, allow_nan=False))
+
+
+if __name__ == '__main__':
+    main()

@@ -6,6 +6,7 @@ analysis engine. It listens only on IPv4 loopback and requires a bearer token an
 TLS. Market observations remain unverified and are kept in memory briefly.
 """
 import argparse
+import csv
 import datetime as dt
 import hmac
 import json
@@ -120,7 +121,7 @@ class State:
         fresh = bool(event and -5 <= now - event['timestamp'] <= TTL)
         asset = event['asset'] if fresh else ''
         kind = event['market_type'] if fresh else 'UNKNOWN'
-        reason = ('OTC DATA UNAVAILABLE — SIGNALS DISABLED' if kind == 'OTC' else
+        reason = ('OTC MARKET BLOCKED — SIGNALS DISABLED' if kind == 'OTC' else
                   'NO VERIFIED BROKER PRICE OR LIVE FEED' if asset else 'MARKET UNKNOWN OR STALE')
         return {'state': 'WAIT', 'signal': 'WAIT', 'reason': reason,
                 'generation': self.generation,
@@ -239,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/':
             name = 'dashboard.html' if self.server.session_valid(self.current_session()) else 'login.html'
             self.static_file(name, 'text/html; charset=utf-8'); return
-        if path in ('/dashboard.css', '/dashboard.js', '/history.js'):
+        if path in ('/dashboard.css', '/dashboard.js', '/history.js', '/candle-replay.js'):
             self.static_file(path[1:], 'text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8'); return
         if path in ('/api/dashboard/status', '/api/dashboard/history'):
             if self.headers.get('Origin') is not None and not self.valid_origin():
@@ -266,10 +267,32 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {'error': 'history unavailable'}); return
         self.reply(200, {'enabled': True, 'observations': rows})
 
+    def candle_replay(self):
+        # Imported offline data never modifies live state, history or signals.
+        if not self.valid_origin() or not self.server.session_valid(self.current_session()):
+            self.reply(403, {'error': 'session and same origin required'}); return
+        try:
+            length = int(self.headers.get('Content-Length', '-1'))
+            if not 0 < length <= 128000 or self.headers.get('Transfer-Encoding') or self.headers.get_content_type() != 'application/json':
+                raise ValueError('invalid request')
+            request = json.loads(self.rfile.read(length).decode('utf-8'))
+            if not isinstance(request, dict) or set(request) != {'csv', 'asset', 'market_type', 'period_seconds'}:
+                raise ValueError('invalid request fields')
+            if __package__:
+                from .candle_intelligence import analyze_csv
+            else:
+                from candle_intelligence import analyze_csv
+            result = analyze_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'])
+        except (ValueError, TypeError, UnicodeError, OverflowError, csv.Error, RecursionError):
+            self.reply(400, {'error': 'Invalid import, unsupported market, or limits exceeded. OTC is blocked.'}); return
+        self.reply(200, {'research': result})
+
     def do_POST(self):
         if not self.valid_host():
             self.reply(403, {'error': 'invalid host'}); return
         path = urlsplit(self.path).path
+        if path == '/api/dashboard/candle-replay':
+            self.candle_replay(); return
         if path in ('/dashboard/login', '/dashboard/logout'):
             if not self.valid_origin():
                 self.reply(403, {'error': 'invalid origin'}); return
