@@ -2,15 +2,17 @@
 
 **Safety:** This is an experimental research app. Do not place trades based on it. The Android overlay intentionally displays only WAIT; it cannot validate a broker price or show a qualified signal. The exact Quotex package, selected-header view ID and UI meaning are not yet known. A screen inspector may expose unrelated sensitive content; use a dedicated test device and do not save/share full UI dumps, account details or screenshots.
 
-## Get a debug APK (no artifact has been produced yet)
+## Get a debug APK
 
-The current app configuration is package `com.stg.marketsync`, version `0.1.0` (code 1), Android 8.0/API 26 minimum. These are source settings, not yet verified from an APK. This is a **debug** build, not a release or production-signed app.
+The current app configuration is package `com.stg.marketsync`, version `0.1.0` (code 1), Android 8.0/API 26 minimum. GitHub CI inspected these values from the debug APK in [successful run 46686542557](https://github.com/DROBON/STG/actions/runs/46686542557), built from `b73c42298bd5ab023348a4b2b1417c8ab2b10f45`. This is a **debug** build, not a release or production-signed app; installation on a device is not verified.
 
 1. After this work is committed and pushed, a push touching `android/**` or the workflow can trigger **Android debug build**. The repository must allow GitHub Actions, and the user/account needs appropriate Actions permissions. Open the repository → **Actions** → **Android debug build** → choose the relevant run and verify the commit and success. GitHub may disable Actions or require enabling it in repository settings.
 2. For manual **Run workflow**, GitHub requires the workflow file to exist on the **default branch** before it appears for dispatch. Once it exists there, select the desired branch in the workflow run dropdown. If only the feature branch has it, use the push-triggered run or first arrange a reviewed merge into the default branch; this session does not perform a merge. CLI after registration: `gh workflow run android-build.yml --ref <branch>`; inspect with `gh run list --workflow android-build.yml --branch <branch>` and `gh run view <run-id> --log`.
-3. Only after a successful run, download artifact **market-sync-debug-apk** from that run's Artifacts section. It contains `app-debug.apk`, `SHA256SUMS`, `build-info.txt`, `badging.txt`, `permissions.txt` and `signature.txt`. These record the actual build date, source commit, version, size, package, permissions and signing verification. Check `sha256sum -c SHA256SUMS` inside the extracted artifact; verify the source commit and package before installation. The separate **android-unit-test-reports** artifact is uploaded when reports exist, including after failures. Signature validation is not proof of device installability or publisher identity. On 2026-12-01, the first push-triggered CI run failed at **Set up Android SDK**, before APK build or unit tests; it produced no artifacts. The detailed log could not be retrieved from the restricted sandbox, so the underlying error is unknown. Inspect that run's logs on GitHub before retrying.
+3. Only after a successful run, download artifact **stg-android-debug-apk** from that run's Artifacts section. It contains `STG-Analyzer-debug.apk`, `SHA256SUMS`, `build-info.txt`, `badging.txt`, `permissions.txt` and `signature.txt`. These record the actual build date, source commit, version, size, package, permissions and signing verification. Check `sha256sum -c SHA256SUMS` inside the extracted artifact; verify the source commit and package before installation. The separate **android-unit-test-reports** artifact is uploaded when reports exist, including after failures. Signature validation is not proof of device installability or publisher identity. On 2026-12-01, the first push-triggered CI run failed at **Set up Android SDK**, before APK build or unit tests; it produced no artifacts. The detailed log could not be retrieved from the restricted sandbox, so the underlying error is unknown. The updated workflow checks the GitHub-hosted runner's installed SDK and installs missing required components only. The successful later run built and uploaded the APK, downloaded the artifact on the runner and verified its SHA-256 and byte match. The sandbox could not independently download the artifact due to restricted storage-network access; GitHub users should download it from the run. Inspect run logs on GitHub when needed.
+For the verified run above, the APK SHA-256 is `6d0287322fdb0a23de4ccb397ab18abe31b65fb7c24651107e815d597ece118b`, size 849175 bytes, built 2026-12-01 16:05:59 UTC. Artifacts expire after 14 days; after expiry, use a newer successful run and verify its own metadata.
+
 4. Alternative local build: install JDK 17 and Android SDK Platform 35/build-tools 35.0.0 with access to Google Maven and Gradle distributions. From repo root: `cd android && ./gradlew :app:assembleDebug :app:testDebugUnitTest`. If successful, the APK is `android/app/build/outputs/apk/debug/app-debug.apk`. Gradle 8.9 is downloaded and checksum-verified by the committed wrapper. Tests use synthetic fixtures only.
-5. Install on a dedicated Android test device using `adb install -r app-debug.apk` (use the path to the downloaded/extracted file), or transfer it privately and open it in Android's file manager. Android may warn that installs from unknown sources are blocked: only allow the chosen file manager/browser to install unknown apps if you trust the artifact and understand the risk, then revoke that permission afterward. A previously installed build signed with a different debug key may require uninstalling the old app first, which deletes its app data. No actual installation is verified.
+5. Install on a dedicated Android test device using `adb install -r STG-Analyzer-debug.apk` (use the path to the downloaded/extracted file), or transfer it privately and open it in Android's file manager. Android may warn that installs from unknown sources are blocked: only allow the chosen file manager/browser to install unknown apps if you trust the artifact and understand the risk, then revoke that permission afterward. A previously installed build signed with a different debug key may require uninstalling the old app first, which deletes its app data. No actual installation is verified.
 
 ## Backend and target prerequisites
 
@@ -19,6 +21,14 @@ The Android CI commit includes the Android module and workflow; the separately d
 6. Start backend and UI using `README.md`; confirm `http://127.0.0.1:5173` works locally. The backend is intentionally bound to loopback. A phone needs a separately configured **private, authenticated HTTPS route** and a certificate Android trusts; this project does not provide one. USB `adb reverse` alone does not add HTTPS or certificate trust. Do not expose the backend or Vite publicly. Ensure clocks are synchronized because observations expire within seconds.
 7. Independently verify the installed Quotex app's authenticity and identify the resource ID of **the currently selected market header**, not a tab list, balance or account element. Accessibility may expose no suitable ID, the selected element may not include an explicit NORMAL/OTC marker, or it may be a WebView. In those cases stop: detection must remain UNKNOWN. No verified package/ID is supplied here.
 8. On your private backend machine, copy the contents of `data/.local_api_token` into the phone app by a private channel; do not disclose or log it. It grants full API access.
+
+## What Android permissions mean
+
+- **Internet**: connects to the configured private HTTPS backend; Android grants this normal permission at install time.
+- **Accessibility**: required to read the user-selected header view; it is broad screen access and a wrong ID may expose unrelated text locally. It does not take screenshots.
+- **Display over other apps**: optional for the floating bubble; overlays can cover sensitive controls. Without it the app attempts a status-notification fallback.
+- **Notifications**: on Android 13+ optional runtime permission for visible status notifications; denying it can limit fallback visibility. These are status notifications, not validated signals.
+- **Foreground service / special use**: declared for user-controlled ongoing monitoring and its status indicator; not a separate data source or signal permission.
 
 ## Permission and market switching checklist
 
@@ -35,3 +45,19 @@ The Android CI commit includes the Android module and workflow; the separately d
 15. Stop monitoring. Confirm no screenshots are created and only parsed market/type/status/timestamp are sent to the private backend. The OCR parser is dormant and no screen capture/consent flow exists. The app has no broker credentials or trading operations. Use **Forget settings and encrypted token** to remove local configuration; stop backend too if immediate remote invalidation is essential, since an offline final event may never arrive.
 
 Record pass/fail for each item with Android version, app version, timing, permissions and privacy-safe observations. Do not mark a step passed until observed on a real device.
+
+## Privacy-safe test-result template (not performed)
+
+- Date / Android version / phone model / app build commit:
+- Source run / APK SHA-256 / installation result:
+- Accessibility / overlay / notification permissions (granted or denied):
+- Verified Quotex authenticity / selected-header ID (do not include private UI dumps):
+- Initial state, backend connectivity and WAIT / notification status:
+- EUR/USD and explicit NORMAL or OTC marker — observed vs UNKNOWN:
+- GBP/USD switch / previous identity invalidated / elapsed time:
+- Data source / freshness / price compatibility (verified, estimated, unknown, unavailable or stale):
+- Network offline / stale / recovery / app background and return:
+- OTC behavior / missing or ambiguous labels / overlay denied / monitoring stopped:
+- Privacy checks, failure details and next action (never include secrets or screenshots):
+
+The native app is a configuration screen, not a full dashboard; scanner status must be inspected through the separately available backend UI. No live feed, price, signal or notification correctness is established by this template.
