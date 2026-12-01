@@ -1,0 +1,94 @@
+"""All fixtures synthetic; they are not performance or broker evidence."""
+import datetime as dt
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from backend.dual_market_research import analyze_research_csv
+from backend.critical_gates import DUAL_GATE_IDS, dual_blocking_gates
+from backend.candle_intelligence import analyze_csv
+
+
+def dataset(n=5, *, kind='OTC', gap=None):
+    base = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+    rows = ['datetime,open,high,low,close,asset,market_type,timeframe_seconds']
+    for i in range(n):
+        minute = i + (1 if gap is not None and i >= gap else 0)
+        rows.append(f'{(base + dt.timedelta(minutes=minute)).isoformat()},1,1.5,.5,{"1.2" if i % 2 else ".8"},EUR/USD,{kind},60')
+    return '\n'.join(rows) + '\n'
+
+
+def run(csv, kind):
+    return analyze_research_csv(csv, 'EUR/USD', kind, 60, '2026-01-02T00:00:00Z')
+
+
+class DualResearchTests(unittest.TestCase):
+    def test_otc_and_real_are_separate_unverified_and_never_publish(self):
+        otc = run(dataset(), 'OTC'); real = run(dataset(kind='NORMAL'), 'NORMAL')
+        self.assertEqual(otc['engine_id'], 'OTC_RESEARCH'); self.assertEqual(real['engine_id'], 'REAL_RESEARCH')
+        self.assertEqual(real['classification_status'], 'REAL_MARKET_UNVERIFIED')
+        self.assertEqual(otc['classification_status'], 'OTC_UNVERIFIED')
+        self.assertEqual(otc['cycles'][-1]['market_research']['prior_contiguous_candles'], 4)
+        self.assertEqual(otc['cycles'][-1]['market_research']['sample_status'], 'INSUFFICIENT_SAMPLE')
+        self.assertNotIn('prior_median_body_range_ratio', real['cycles'][-1]['market_research'])
+        for result in (otc, real):
+            self.assertEqual(result['source_status'], 'UNVERIFIED_IMPORT')
+            self.assertEqual(result['signal'], 'BLOCK'); self.assertIsNone(result['direction_candidate'])
+            self.assertEqual(result['calibration_status'], 'NOT_CALIBRATED')
+            gates = result['cycles'][-1]['dual_critical_gates']
+            self.assertEqual([g['id'] for g in gates], list(DUAL_GATE_IDS)); self.assertEqual(len(gates), 28)
+            self.assertIn('FINAL_RESCAN', dual_blocking_gates(gates))
+            self.assertIn('MARKET_CLASSIFICATION', dual_blocking_gates(gates))
+            self.assertIn('CANDLE_INTEGRITY', dual_blocking_gates(gates))
+            self.assertIn('ENGINE_MATCH', dual_blocking_gates(gates))
+            self.assertIn('MISSING_DATA', dual_blocking_gates(gates))
+        with self.assertRaisesRegex(ValueError, 'OTC_MARKET_BLOCKED'):
+            analyze_csv(dataset(), 'EUR/USD', 'OTC', 60, '2026-01-02T00:00:00Z')
+
+    def test_mismatch_and_unknown_do_not_enter_either_engine(self):
+        mismatch = run(dataset(kind='NORMAL'), 'OTC')
+        self.assertEqual(mismatch['counts']['INVALID'], 5)
+        self.assertEqual(mismatch['counts']['ANALYZED'], 0)
+        self.assertEqual(mismatch['signal'], 'BLOCK')
+        with self.assertRaises(ValueError): run(dataset(), 'UNKNOWN')
+
+    def test_gap_resets_otc_window_and_no_future_leakage(self):
+        full = run(dataset(n=8), 'OTC')['cycles']
+        partial = run(dataset(n=5), 'OTC')['cycles']
+        self.assertEqual(full[:5], partial)
+        gap = run(dataset(n=8, gap=4), 'OTC')['cycles']
+        self.assertEqual(gap[4]['cycle'], 'MISSED')
+        self.assertEqual(gap[5]['market_research']['prior_contiguous_candles'], 0)
+        gates = {x['id']:x['status'] for x in gap[5]['dual_critical_gates']}
+        self.assertEqual(gates['MISSING_DATA'], 'FAIL')
+
+    def test_descriptive_sample_never_implies_calibration(self):
+        result = run(dataset(32), 'OTC')
+        research = result['cycles'][-1]['market_research']
+        self.assertEqual(research['sample_status'], 'DESCRIPTIVE_SAMPLE_ONLY')
+        self.assertEqual(research['calibration_status'], 'NOT_CALIBRATED')
+        self.assertIsNone(research['direction_candidate'])
+
+    def test_cli_requires_explicit_otc_research_switch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'candles.csv'
+            path.write_text(dataset(2), encoding='utf-8')
+            args = [sys.executable, 'backend/candle_replay.py', str(path), '--asset', 'EUR/USD', '--market-type', 'OTC', '--period-seconds', '60', '--as-of', '2026-01-02T00:00:00Z']
+            legacy = subprocess.run(args, capture_output=True, text=True)
+            self.assertNotEqual(legacy.returncode, 0)
+            result = subprocess.run(args + ['--dual-market-research'], capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(result.stdout)['engine_id'], 'OTC_RESEARCH')
+            self.assertEqual(json.loads(result.stdout)['signal'], 'BLOCK')
+
+    def test_dual_gate_parser_fails_closed(self):
+        gates = run(dataset(1), 'OTC')['cycles'][0]['dual_critical_gates']
+        for status in ('FAIL', 'UNKNOWN', 'NOT_APPLICABLE'):
+            gates[0]['status'] = status
+            self.assertIn(gates[0]['id'], dual_blocking_gates(gates))
+        for invalid in (gates[:-1], gates[:-1] + [gates[0]], gates[:-1] + [{'id': [], 'status':'PASS', 'critical':True}]):
+            with self.assertRaises(ValueError): dual_blocking_gates(invalid)
+
+
+if __name__ == '__main__': unittest.main()

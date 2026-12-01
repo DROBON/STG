@@ -14,6 +14,12 @@ class ScreenObservationPolicyTest {
         assertFalse(eligible(detection = "MARKET UNKNOWN")); assertFalse(eligible(now = 16001))
         assertFalse(eligible(now = 999)); assertFalse(eligible(time = 0))
     }
+    @Test fun otcRequiresExplicitSessionOptInAndFreshHeader() {
+        fun inspect(allow: Boolean, type: String = "OTC", now: Long = 2000) =
+            ScreenObservationPolicy.mayInspectWithOtcOptIn(true, "ACCESSIBILITY (UNVERIFIED)", type, "EUR/USD", 1000, now, allow)
+        assertFalse(inspect(false)); assertTrue(inspect(true)); assertFalse(inspect(true, "UNKNOWN"))
+        assertFalse(inspect(true, "OTC", 16001)); assertTrue(inspect(false, "NORMAL"))
+    }
     @Test fun pausedStoppedChangedOrStaleResultsCannotPublish() {
         fun publish(active: Boolean = true, paused: Boolean = false, g: Int = 1, currentG: Int = 1,
                     rev: Long = 2, currentRev: Long = 2, eligible: Boolean = true) =

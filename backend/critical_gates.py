@@ -17,6 +17,46 @@ GATE_IDS = (
 )
 STATUSES = frozenset(('PASS', 'FAIL', 'UNKNOWN', 'NOT_APPLICABLE'))
 
+# Versioned separately from the legacy 23-gate replay contract.
+DUAL_GATE_IDS = (
+    'TARGET_APP_CHART', 'PAIR_VERIFIED', 'TIMEFRAME_VERIFIED', 'MARKET_CLASSIFICATION',
+    'ENGINE_MATCH', 'SOURCE_QUALITY', 'DATA_FRESHNESS', 'SCREEN_CURRENT',
+    'EXTRACTION_QUALITY', 'CANDLE_INTEGRITY', 'MISSING_DATA', 'SOURCE_SCREEN_CONFLICT',
+    'PATTERN_EVIDENCE', 'PATTERN_CONFIRMATION', 'STRUCTURE', 'REGIME',
+    'SUPPORT_RESISTANCE_RISK', 'REJECTION_BREAKOUT', 'DIRECTIONAL_CONFLICT',
+    'OPPOSING_ZONE_RISK', 'ENTRY_TIMING', 'SIGNAL_FRESHNESS', 'FINAL_RESCAN',
+    'FINAL_PRICE_CANDLE_REVALIDATION', 'INVALIDATION', 'EXPIRY_TIMEFRAME',
+    'OTC_CALIBRATION', 'MODEL_ANALYSIS_REVISION',
+)
+
+
+def dual_research_gates(*, sequence_compromised, engine, market_type):
+    """Inventory for a single validated imported candle; not a live validator."""
+    if not isinstance(sequence_compromised, bool) or (engine, market_type) not in (('REAL_RESEARCH', 'NORMAL'), ('OTC_RESEARCH', 'OTC')):
+        raise ValueError('market/engine mismatch')
+    known = {'ENGINE_MATCH': ('UNKNOWN', 'Engine matches the unverified claim; actual market classification is not verified'),
+             'CANDLE_INTEGRITY': ('UNKNOWN', 'OHLC relationships pass syntactic checks but source and candle are unverified'),
+             'MISSING_DATA': ('FAIL' if sequence_compromised else 'UNKNOWN', 'Continuity outside submitted rows and market calendar are unknown')}
+    return [{'id': key, 'status': known.get(key, ('UNKNOWN', 'Not established by this unverified research import'))[0],
+             'critical': True, 'reason': known.get(key, ('UNKNOWN', 'Not established by this unverified research import'))[1]}
+            for key in DUAL_GATE_IDS]
+
+
+def dual_blocking_gates(gates):
+    """Strictly reject missing, duplicate, malformed or non-PASS critical gates."""
+    if not isinstance(gates, list) or len(gates) != len(DUAL_GATE_IDS):
+        raise ValueError('incomplete dual gate inventory')
+    seen, blocked = set(), []
+    for gate in gates:
+        if not isinstance(gate, dict) or not isinstance(gate.get('id'), str) or gate['id'] not in DUAL_GATE_IDS or gate['id'] in seen:
+            raise ValueError('invalid gate identity')
+        if gate.get('critical') is not True or not isinstance(gate.get('status'), str) or gate['status'] not in STATUSES:
+            raise ValueError('invalid critical gate status')
+        seen.add(gate['id'])
+        if gate['status'] != 'PASS':
+            blocked.append(gate['id'])
+    return blocked
+
 
 def historical_gates(*, sequence_compromised):
     """Inventory only: validate imported OHLC and gaps, never self-certify live checks."""

@@ -12,7 +12,7 @@ object BubblePresentation {
             input.detection == "ACCESSIBILITY (UNVERIFIED)"
         val pair = if (recognized) "${input.pair} · ${input.type}" else "MARKET UNKNOWN"
         val note = when {
-            recognized && input.type == "OTC" -> "OTC MARKET BLOCKED · SIGNALS DISABLED"
+            recognized && input.type == "OTC" -> "OTC UNVERIFIED · SIGNALS DISABLED"
             !fresh && input.timestamp > 0 -> "MARKET UNKNOWN · STALE"
             else -> input.detection
         }

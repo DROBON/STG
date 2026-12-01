@@ -245,10 +245,10 @@ def analyze_csv(csv_text, asset, market_type, period, as_of=None):
         return _analyze_csv(csv_text, asset, market_type, period, as_of)
 
 
-def _analyze_csv(csv_text, asset, market_type, period, as_of=None):
-    if market_type == 'OTC':
-        raise ValueError('OTC_MARKET_BLOCKED')
-    if market_type != 'NORMAL' or not isinstance(asset, str) or not PAIR.fullmatch(asset):
+def _analyze_csv(csv_text, asset, market_type, period, as_of=None, *, allow_otc_research=False):
+    if market_type == 'OTC' and not allow_otc_research:
+        raise ValueError('OTC_MARKET_BLOCKED')  # Legacy API remains fail-closed.
+    if market_type not in (('NORMAL', 'OTC') if allow_otc_research else ('NORMAL',)) or not isinstance(asset, str) or not PAIR.fullmatch(asset):
         raise ValueError('MARKET_NOT_VERIFIED')
     if isinstance(period, bool) or not isinstance(period, int) or not 1 <= period <= 86400:
         raise ValueError('invalid timeframe')

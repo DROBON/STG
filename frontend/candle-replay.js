@@ -6,6 +6,11 @@
   let requestVersion = 0;
   let controller = null;
   function clear(message) { list.replaceChildren(); status.textContent = message; }
+  document.getElementById('replay-market').addEventListener('change', () => {
+    requestVersion++;
+    if (controller) controller.abort();
+    clear('Market claim changed; prior import cleared.');
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       requestVersion++;
@@ -25,31 +30,34 @@
       const file = document.getElementById('replay-file').files[0];
       const asset = document.getElementById('replay-asset').value.trim();
       const period = Number(document.getElementById('replay-period').value);
-      if (!file || file.size > 100000 || !/^[A-Z]{3}\/[A-Z]{3,4}$/.test(asset) || !Number.isInteger(period) || period < 1 || period > 86400) throw new Error('invalid input');
+      const market = document.getElementById('replay-market').value;
+      if (!['NORMAL', 'OTC'].includes(market) || !file || file.size > 100000 || !/^[A-Z]{3}\/[A-Z]{3,4}$/.test(asset) || !Number.isInteger(period) || period < 1 || period > 86400) throw new Error('invalid input');
       const csv = await file.text();
       if (document.hidden || version !== requestVersion) return;
-      const response = await fetch('/api/dashboard/candle-replay', {method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: current.signal,
-        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({csv, asset, market_type: 'NORMAL', period_seconds: period})});
+      const response = await fetch('/api/dashboard/market-research', {method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: current.signal,
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({csv, asset, market_type: market, period_seconds: period})});
       if (!response.ok) throw new Error('replay unavailable');
       const data = (await response.json()).research;
       if (document.hidden || version !== requestVersion) return;
-      if (!data || data.signal !== 'BLOCK' || data.source_status !== 'UNVERIFIED_IMPORT' || !Array.isArray(data.cycles) || !data.counts) throw new Error('invalid response');
+      if (!data || data.signal !== 'BLOCK' || data.source_status !== 'UNVERIFIED_IMPORT' || data.market_type_claim !== market ||
+          data.engine_id !== (market === 'OTC' ? 'OTC_RESEARCH' : 'REAL_RESEARCH') || !Array.isArray(data.cycles) || !data.counts) throw new Error('invalid response');
       list.replaceChildren();
       for (const cycle of data.cycles.slice(0, 2000)) {
         const line = document.createElement('li');
         const meta = cycle.microstructure;
         const names = Array.isArray(cycle.patterns) ? cycle.patterns.map(p => `${String(p.name).slice(0, 60)} (${String(p.rule).slice(0, 160)})`).join(', ') : '';
-        const gates = Array.isArray(cycle.gates) ? cycle.gates.map(g => `${String(g.id).slice(0, 40)}: ${String(g.status).slice(0, 15)}`).join(', ') : '';
+        const gates = Array.isArray(cycle.dual_critical_gates) ? cycle.dual_critical_gates.map(g => `${String(g.id).slice(0, 40)}: ${String(g.status).slice(0, 15)}`).join(', ') : '';
         const context = cycle.context;
         line.textContent = `${cycle.timestamp || 'Unknown time'} · ${cycle.cycle || 'INVALID'} · BLOCK · ${cycle.reason || ''}` +
           (meta ? ` · ${meta.direction} · body ${meta.body} · upper/lower wick ${meta.upper_wick}/${meta.lower_wick}` : '') +
           (context ? ` · structure ${context.structure} · regime ${context.regime}` : '') +
-          (names ? ` · unconfirmed: ${names}` : '') + (gates ? ` · gates: ${gates}` : '');
+          (cycle.market_research ? ` · prior sample ${Number(cycle.market_research.prior_contiguous_candles) || 0} · NOT CALIBRATED` : '') +
+          (names ? ` · unconfirmed: ${names}` : '') + (gates ? ` · research gates: ${gates}` : '');
         list.append(line);
       }
-      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Not live, not trading advice.`;
+      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Not live, not trading advice.`;
     } catch (_) {
-      if (!document.hidden && version === requestVersion) clear('Import failed or unavailable. Verify CSV, size, pair and timeframe; OTC is blocked.');
+      if (!document.hidden && version === requestVersion) clear('Import failed or unavailable. Verify CSV, market claim, size, pair and timeframe.');
     } finally {
       clearTimeout(timer);
       if (version === requestVersion) controller = null;

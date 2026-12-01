@@ -131,7 +131,7 @@ class State:
         fresh = bool(event and -5 <= now - event['timestamp'] <= TTL)
         asset = event['asset'] if fresh else ''
         kind = event['market_type'] if fresh else 'UNKNOWN'
-        reason = ('OTC MARKET BLOCKED — SIGNALS DISABLED' if kind == 'OTC' else
+        reason = ('OTC SIGNALS DISABLED — MARKET UNVERIFIED' if kind == 'OTC' else
                   'NO VERIFIED BROKER PRICE OR LIVE FEED' if asset else 'MARKET UNKNOWN OR STALE')
         return {'state': 'WAIT', 'signal': 'WAIT', 'reason': reason,
                 'generation': self.generation,
@@ -279,7 +279,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {'error': 'history unavailable'}); return
         self.reply(200, {'enabled': True, 'observations': rows})
 
-    def candle_replay(self):
+    def candle_replay(self, dual_market=False):
         # Imported offline data never modifies live state, history or signals.
         if not self.valid_origin() or not self.server.session_valid(self.current_session()):
             self.reply(403, {'error': 'session and same origin required'}); return
@@ -290,13 +290,21 @@ class Handler(BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length).decode('utf-8'))
             if not isinstance(request, dict) or set(request) != {'csv', 'asset', 'market_type', 'period_seconds'}:
                 raise ValueError('invalid request fields')
-            if __package__:
-                from .candle_intelligence import analyze_csv
+            if dual_market:
+                if __package__:
+                    from .dual_market_research import analyze_research_csv
+                else:
+                    from dual_market_research import analyze_research_csv
+                result = analyze_research_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'])
             else:
-                from candle_intelligence import analyze_csv
-            result = analyze_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'])
+                if __package__:
+                    from .candle_intelligence import analyze_csv
+                else:
+                    from candle_intelligence import analyze_csv
+                result = analyze_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'])
         except (ValueError, TypeError, UnicodeError, OverflowError, csv.Error, RecursionError):
-            self.reply(400, {'error': 'Invalid import, unsupported market, or limits exceeded. OTC is blocked.'}); return
+            message = 'Invalid import, unsupported market, or limits exceeded.' if dual_market else 'Invalid import, unsupported market, or limits exceeded. OTC is blocked.'
+            self.reply(400, {'error': message}); return
         self.reply(200, {'research': result})
 
     def do_POST(self):
@@ -305,6 +313,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/api/dashboard/candle-replay':
             self.candle_replay(); return
+        if path == '/api/dashboard/market-research':
+            self.candle_replay(dual_market=True); return
         if path in ('/dashboard/login', '/dashboard/logout'):
             if not self.valid_origin():
                 self.reply(403, {'error': 'invalid origin'}); return

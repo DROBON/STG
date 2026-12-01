@@ -1,5 +1,7 @@
 # Advanced Candle Intelligence — implementation boundary
 
+Historical snapshot: OTC rejection and absence of screen capture stated below have since been superseded by optional unverified OTC research and consented capture. See [current completion ledger](candle-engine-completion-ledger.md) and [screen observation](screen-observation.md). No live signals are enabled.
+
 ## Existing architecture and safety
 
 At start: Kotlin `com.stg.marketsync` companion with user-configured accessibility field and native WAIT-only overlay; Python stdlib loopback HTTPS bridge and static dashboard; optional SQLite detection history; offline indicator research; 49 Python tests and two Node controlled suites. Git source checkpoint: `5723be7521857339b392f386352da5d4d26d7eba`. No actual approved live Quotex price, verified market ID, OTC support, device validation, or active signal engine. Existing indicator-based historical tools remain intact and are separate from candle-only replay.

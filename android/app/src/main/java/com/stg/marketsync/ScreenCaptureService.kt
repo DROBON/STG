@@ -43,6 +43,7 @@ class ScreenCaptureService : Service() {
     private var width = 0; private var height = 0; private var density = 0
     private var crop = floatArrayOf(0f, 0f, 1f, 1f)
     private var bull = 0; private var bear = 0
+    private var allowOtc = false
     @Volatile private var generation = 0
     @Volatile private var paused = false
     @Volatile private var lastFrame = 0L
@@ -69,9 +70,9 @@ class ScreenCaptureService : Service() {
                 val interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
                 if (locked || !interactive) { fail("INTERRUPTED", "Screen locked or off; permission must be requested again"); return }
                 val m = MarketState.current
-                if (!ScreenObservationPolicy.mayInspect(BridgeConfig.enabled(this@ScreenCaptureService), m.detection, m.type, m.pair, m.timestamp, System.currentTimeMillis()) &&
+                if (!ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this@ScreenCaptureService), m.detection, m.type, m.pair, m.timestamp, System.currentTimeMillis(), allowOtc) &&
                     ScreenObservationState.current.status in setOf("PARTIAL", "MISSING"))
-                    ScreenObservationState.set(ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Selected NORMAL header not currently observed; old results discarded"))
+                    ScreenObservationState.set(ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Selected supported market header not currently observed; old results discarded"))
                 if (SystemClock.elapsedRealtime() - lastFrame > 10000) { fail("INTERRUPTED", "No readable frames; permission must be requested again"); return }
             }
             main.postDelayed(this, 2000)
@@ -123,6 +124,7 @@ class ScreenCaptureService : Service() {
             require(result == Activity.RESULT_OK && data != null && area.size == 4 && area.all { it.isFinite() && it in 0f..1f })
             require(area[0] < area[2] && area[1] < area[3])
             crop = area.copyOf(); bull = intent.getIntExtra("bull", 0); bear = intent.getIntExtra("bear", 0)
+            allowOtc = intent.getBooleanExtra("allow_otc", false)
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealMetrics(metrics)
@@ -155,15 +157,15 @@ class ScreenCaptureService : Service() {
                     if (locked || !interactive) { main.post { fail("INTERRUPTED", "Screen locked or off") }; return@use }
                     if (hashGeneration != rev) { previousHash = null; hashGeneration = rev }
                     // Do not inspect pixels unless the separately enabled accessibility monitor
-                    // currently sees the user-selected package/header with an explicit NORMAL label.
+                    // currently sees the selected package/header with an explicit market label.
                     // This is a safety restriction, not verification of the app or market.
                     val market = MarketState.capture()
                     val observed = market.value
                     if (hashMarketRevision != market.revision) { previousHash = null; hashMarketRevision = market.revision }
-                    if (!ScreenObservationPolicy.mayInspect(BridgeConfig.enabled(this), observed.detection,
-                            observed.type, observed.pair, observed.timestamp, System.currentTimeMillis())) {
+                    if (!ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this), observed.detection,
+                            observed.type, observed.pair, observed.timestamp, System.currentTimeMillis(), allowOtc)) {
                         main.post { if (active && !paused && generation == rev) ScreenObservationState.set(
-                            ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Selected NORMAL header not currently observed; no pixels inspected. OTC is excluded.")) }
+                            ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Selected supported market header not observed or OTC not opted in; no pixels inspected.")) }
                         return@use
                     }
                     if (image.width != width || image.height != height) { main.post { fail("RESYNC_REQUIRED", "Capture size changed") }; return@use }
@@ -188,8 +190,8 @@ class ScreenCaptureService : Service() {
                         "$geometry; screen ${if (changed) "changed" else "unchanged or first frame"}. Unverified pixels; no price, candle time or closure.", System.currentTimeMillis(), result.shapes.size)
                     main.post {
                         val latest = MarketState.capture()
-                        val eligible = ScreenObservationPolicy.mayInspect(BridgeConfig.enabled(this), latest.value.detection,
-                            latest.value.type, latest.value.pair, latest.value.timestamp, System.currentTimeMillis())
+                        val eligible = ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this), latest.value.detection,
+                            latest.value.type, latest.value.pair, latest.value.timestamp, System.currentTimeMillis(), allowOtc)
                         if (ScreenObservationPolicy.mayPublish(active, paused, rev, generation, market.revision, latest.revision, eligible)) ScreenObservationState.set(snapshot)
                         else if (active && !paused && generation == rev) ScreenObservationState.set(
                             ScreenObservationState.Snapshot("RESYNC_REQUIRED", "Market observation changed; frame discarded"))

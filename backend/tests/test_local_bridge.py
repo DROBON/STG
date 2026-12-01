@@ -247,6 +247,25 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 400)
         self.assertEqual(self.raw_call('POST', path, 'a' * 128001, headers)[0], 400)
 
+    def test_dual_market_research_endpoint_is_isolated_and_authenticated(self):
+        path = '/api/dashboard/market-research'
+        origin = f'https://127.0.0.1:{self.server.server_port}'
+        data = {'csv': 'datetime,open,high,low,close\n2026-01-01T00:00:00Z,1,2,0.5,1.1\n',
+                'asset': 'EUR/USD', 'market_type': 'OTC', 'period_seconds': 60}
+        headers = {'Origin': origin, 'Content-Type': 'application/json'}
+        self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 403)
+        _, result, _ = self.login(); headers['Cookie'] = result['Set-Cookie'].split(';', 1)[0]
+        self.assertEqual(self.raw_call('POST', path, json.dumps(data), {**headers, 'Origin':'https://evil.example'})[0], 403)
+        code, _, raw = self.raw_call('POST', path, json.dumps(data), headers)
+        self.assertEqual(code, 200)
+        result = json.loads(raw)['research']
+        self.assertEqual(result['engine_id'], 'OTC_RESEARCH')
+        self.assertEqual(result['classification_status'], 'OTC_UNVERIFIED')
+        self.assertEqual(result['signal'], 'BLOCK')
+        self.assertEqual(self.server.state.status()['signal'], 'WAIT')
+        data['market_type'] = 'UNKNOWN'
+        self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 400)
+
     def test_optional_history_requires_auth_and_contains_only_unverified_observations(self):
         from backend.detection_history import DetectionHistory
         history = DetectionHistory(self.config / 'detection-history.sqlite3')

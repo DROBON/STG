@@ -1,5 +1,22 @@
 # Candle engine completion ledger
 
+## Current QxBroker/dual-market upgrade (supersedes earlier OTC-exclusion policy)
+
+| Feature ID | Status | Existing/new location | Missing requirement / next action | Tests or verification / blocker |
+|---|---|---|---|---|
+| TARGET | UNVERIFIED | `MarketAccessibilityService.kt`, `ChartCompatibility.kt` | No independently verified QxBroker package/header, chart or device; user config only | Kotlin synthetic policy tests; no TECNO LJ8 |
+| CAPTURE | PARTIAL | `ScreenCaptureService.kt`, `ScreenObservationPolicy.kt` | Consent-based, user crop/colors and opt-in OTC geometry; no OCR, actual chart detection or exact OHLC | Kotlin synthetic tests; permission/lifecycle require physical device |
+| SOURCE | BLOCKED | `providers.py`, `market_data.py` | Default unavailable; existing Twelve Data research adapter requires key and is not QxBroker-compatible or connected | Provider parser tests only; no verified authorized free broker feed |
+| REAL | PARTIAL | `dual_market_research.py` | Isolated unverified NORMAL import and common shape analysis; no verified model/live data | Python synthetic and authenticated endpoint tests; no live result |
+| OTC | PARTIAL | `dual_market_research.py` | Isolated unverified OTC input, prior descriptive stats; no calibration, validated outcomes or real dataset | Python synthetic isolation/gap/no-lookahead tests; no broker OTC sample |
+| GATES | PARTIAL | `critical_gates.py` | 28-entry research inventory; live gates/final rescan not implemented; all non-PASS block | Python malformed, NA, UNKNOWN, FAIL tests; no live validator |
+| SIGNAL | BLOCKED | `local_bridge.py`, `BubblePresentation.kt` | WAIT only; no CALL/PUT, final rescan, timing, lifecycle/outcomes | Regression tests; blocked on verified data and qualification |
+| REPLAY | PARTIAL | `candle_intelligence.py`, `dual_market_research.py`, `frontend/candle-replay.js` | Bounded offline research, not outcome backtesting/walk-forward | Python and Node synthetic tests; no valid performance claim |
+| SECURITY | PARTIAL | `local_bridge.py`, Android capture service | Local HTTPS/session, opt-in screen capture, no image storage/upload; Android/window-switch races remain | Controlled HTTPS tests; no security audit or device verification |
+| BUILD | UNVERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; CI and artifact evidence must be recorded for the current code | See checkpoint; no device test |
+
+Historical entries below describe earlier policy/CI snapshots and are not current OTC research rules.
+
 - **Done:** unverified local historical CSV replay, bounded cycle accounting, Decimal OHLC microstructure, selected unconfirmed candle patterns, prior-only sequence statistics, delayed swing confirmation and simple price-action context. Authenticated local dashboard import is isolated from current bridge/overlay and cannot produce live directions. Explicit OTC import rejection; live OTC bubble says blocked and remains WAIT.
 - **Done:** 61 local Python tests (0 failed/skipped), three controlled Node suites, backend CI and Android CI (9 Android tests, 0 failed/skipped). Third-party historical sample processed as unverified, with no live or broker claim. APK/CI details are in the implementation checkpoint; no physical-device validation.
 - **Partial:** cycle accounting covers only the supplied interval; large gaps are rejected, not silently filled; no trading-calendar awareness or persistent cycle store. Gate records for analyzed rows cover only a limited subset, not a full production qualification system. The dashboard provides replay; it is not a full scanner/settings/backtest/performance application.

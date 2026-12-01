@@ -16,13 +16,21 @@ def main():
     p.add_argument('--market-type', choices=('NORMAL', 'OTC'), required=True)
     p.add_argument('--period-seconds', type=int, required=True)
     p.add_argument('--as-of', required=True, help='timezone-aware replay cutoff')
+    p.add_argument('--dual-market-research', action='store_true', help='explicitly use isolated unverified NORMAL/OTC research; signals remain BLOCK')
     args = p.parse_args()
     try:
         with args.csv.open('rb') as f:
             raw = f.read(100001)
         if len(raw) > 100000:
             raise ValueError('CSV too large')
-        report = analyze_csv(raw.decode('utf-8-sig'), args.asset, args.market_type, args.period_seconds, args.as_of)
+        if args.dual_market_research:
+            if __package__:
+                from .dual_market_research import analyze_research_csv
+            else:
+                from dual_market_research import analyze_research_csv
+            report = analyze_research_csv(raw.decode('utf-8-sig'), args.asset, args.market_type, args.period_seconds, args.as_of)
+        else:
+            report = analyze_csv(raw.decode('utf-8-sig'), args.asset, args.market_type, args.period_seconds, args.as_of)
     except (OSError, UnicodeError, ValueError) as exc:
         p.error(str(exc))
     print(json.dumps(report, indent=2, ensure_ascii=True, allow_nan=False))
