@@ -47,6 +47,12 @@ class ScreenCaptureService : Service() {
     @Volatile private var paused = false
     @Volatile private var lastFrame = 0L
     private var previousHash: Int? = null // Worker thread only.
+    private var hashGeneration = -1 // Reset change detection after every pause/resume.
+    private var hashMarketRevision = -1L
+    private val marketListener: (MarketState.Snapshot) -> Unit = {
+        if (active && !paused && ScreenObservationState.current.status in setOf("PARTIAL", "MISSING", "INVALID"))
+            ScreenObservationState.set(ScreenObservationState.Snapshot("RESYNC_REQUIRED", "Market observation changed; waiting for a fresh frame"))
+    }
     private var finalStatus = "STOPPED"
     private var finalDetail = "Capture stopped"
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -62,6 +68,10 @@ class ScreenCaptureService : Service() {
                 val locked = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
                 val interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
                 if (locked || !interactive) { fail("INTERRUPTED", "Screen locked or off; permission must be requested again"); return }
+                val m = MarketState.current
+                if (!ScreenObservationPolicy.mayInspect(BridgeConfig.enabled(this@ScreenCaptureService), m.detection, m.type, m.pair, m.timestamp, System.currentTimeMillis()) &&
+                    ScreenObservationState.current.status in setOf("PARTIAL", "MISSING"))
+                    ScreenObservationState.set(ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Selected NORMAL header not currently observed; old results discarded"))
                 if (SystemClock.elapsedRealtime() - lastFrame > 10000) { fail("INTERRUPTED", "No readable frames; permission must be requested again"); return }
             }
             main.postDelayed(this, 2000)
@@ -72,6 +82,7 @@ class ScreenCaptureService : Service() {
         super.onCreate()
         worker = HandlerThread("stg-screen-observation").apply { start() }
         workerHandler = Handler(worker.looper)
+        MarketState.subscribe(marketListener)
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -90,7 +101,7 @@ class ScreenCaptureService : Service() {
                     ScreenObservationState.set(ScreenObservationState.Snapshot("RESYNC_REQUIRED", "Waiting for a fresh frame; all prior observations discarded"))
                 } catch (_: Exception) { fail("INTERRUPTED", "Resume failed; fresh permission required") }
             }
-            STOP -> { finalStatus = "STOPPED"; finalDetail = "Capture stopped by user"; stopSelf() }
+            STOP -> fail("STOPPED", "Capture stopped by user")
             else -> stopSelf()
         }
         return START_NOT_STICKY
@@ -139,11 +150,16 @@ class ScreenCaptureService : Service() {
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastFrame < 900) return@use
                     lastFrame = now
+                    val locked = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+                    val interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+                    if (locked || !interactive) { main.post { fail("INTERRUPTED", "Screen locked or off") }; return@use }
+                    if (hashGeneration != rev) { previousHash = null; hashGeneration = rev }
                     // Do not inspect pixels unless the separately enabled accessibility monitor
                     // currently sees the user-selected package/header with an explicit NORMAL label.
                     // This is a safety restriction, not verification of the app or market.
                     val market = MarketState.capture()
                     val observed = market.value
+                    if (hashMarketRevision != market.revision) { previousHash = null; hashMarketRevision = market.revision }
                     if (!ScreenObservationPolicy.mayInspect(BridgeConfig.enabled(this), observed.detection,
                             observed.type, observed.pair, observed.timestamp, System.currentTimeMillis())) {
                         main.post { if (active && !paused && generation == rev) ScreenObservationState.set(
@@ -194,6 +210,7 @@ class ScreenCaptureService : Service() {
     }
     override fun onDestroy() {
         generation++; active = false; paused = true; main.removeCallbacks(watchdog)
+        MarketState.unsubscribe(marketListener)
         reader?.setOnImageAvailableListener(null, null); display?.release(); display = null
         reader?.close(); reader = null
         projection?.unregisterCallback(projectionCallback); projection?.stop(); projection = null
