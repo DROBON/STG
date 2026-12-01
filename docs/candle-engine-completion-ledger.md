@@ -13,7 +13,7 @@
 | SIGNAL | BLOCKED | `local_bridge.py`, `BubblePresentation.kt` | WAIT only; no CALL/PUT, final rescan, timing, lifecycle/outcomes | Regression tests; blocked on verified data and qualification |
 | REPLAY | PARTIAL | `candle_intelligence.py`, `dual_market_research.py`, `frontend/candle-replay.js` | Bounded offline research, not outcome backtesting/walk-forward | Python and Node synthetic tests; no valid performance claim |
 | SECURITY | PARTIAL | `local_bridge.py`, Android capture service | Local HTTPS/session, opt-in screen capture, no image storage/upload; Android/window-switch races remain | Controlled HTTPS tests; no security audit or device verification |
-| BUILD | UNVERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; CI and artifact evidence must be recorded for the current code | See checkpoint; no device test |
+| BUILD | PARTIAL | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `9b31c414ae916273a057cacd53fce6138771c7cf` | See checkpoint for artifact; no device test |
 
 Historical entries below describe earlier policy/CI snapshots and are not current OTC research rules.
 
