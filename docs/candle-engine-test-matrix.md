@@ -11,4 +11,4 @@
 | Historical replay | Earlier decisions unchanged when later candles change; observed genuine external normal-FX sample processed as UNVERIFIED_IMPORT. | No candle-only outcome backtest, walk-forward, forward validation or verified Quotex results. |
 | Android | Existing controlled Kotlin bubble tests; OTC blocked indicator added; build evidence separately documented. | No physical device tests, no Kotlin candle engine/native research UI. |
 
-Run `python3 -m unittest discover -s backend/tests -v` and `node frontend/test-dashboard.js && node frontend/test-history.js && node frontend/test-candle-replay.js`. Synthetic inputs are solely tests. No test data is presented as live. See checkpoint for actual test results and APK evidence.
+Run `python3 -m unittest discover -s backend/tests -v` and `node frontend/test-dashboard.js && node frontend/test-history.js && node frontend/test-candle-replay.js`. Locally: 61 Python tests passed, 0 failed or skipped; three Node suites passed. Synthetic inputs are solely tests. No test data is presented as live. See checkpoint for Android CI and APK evidence.

@@ -9,7 +9,9 @@ Started 2026-12-01 on `arena/aeab445c-stg` at `5723be7521857339b392f386352da5d4d
 - [x] Authenticated same-origin local dashboard CSV replay endpoint and frontend, in-memory only and isolated from live bridge. Native bubble now identifies observed OTC as BLOCKED/WAIT. Android version 0.3.0 code 3.
 - [x] Controlled engine, source isolation, no-lookahead, size, malformed data, OTC, local HTTPS and UI tests. Real third-party historical FX sample processed as unverified, not as Quotex: 500 rows, 500 analyzed, 0 missed/incomplete/invalid, BLOCK; no outcome or win rate. See `docs/candle-replay.md`.
 - [x] Created implementation plan, test matrix and completion ledger. Updated Android/bridge and test workflow.
-- [ ] Final full tests and CI build/verify, update this checkpoint with actual results and artifact location before finishing.
+- [x] Full local suite: 61 Python tests passed, 0 failed, 0 skipped; three controlled Node suites passed; Python compile, JS syntax, shell syntax and git diff checks passed. [Phone bridge CI](https://github.com/DROBON/STG/actions/runs/46732724413) passed for source `3ca1552b15670c7975f2eaf540bbe0ff270257b8`.
+- [x] [Android CI](https://github.com/DROBON/STG/actions/runs/46733171262) succeeded for source `5687ef6e55bde758ca03a3918b1030bb3c238479`: 9 Android unit tests passed, 0 failed/skipped. APK built and inspected, debug signature verified, artifact uploaded, downloaded on runner after a retry and verified byte-for-byte/hash. `STG-Analyzer-debug.apk`, package `com.stg.marketsync`, version 0.3.0 (code 3), min SDK 26, target SDK 35, 852367 bytes, SHA-256 `619df506b1fa9f7c6f330cee101e428af24095ae5daf7416af28b121507ff405`. [Artifact 15533697528](https://github.com/DROBON/STG/actions/runs/46733171262/artifacts/15533697528), expires 2026-12-15. Artifact-store host is inaccessible from this sandbox; verification was runner-side, not local/device installation.
+- [x] Previous run `46732724476` built and signed the APK but failed at artifact re-download (`Artifact not found`); the next run used uploaded artifact ID and retry. Its first download attempt also failed, retry succeeded, with no unresolved failure. No physical device/emulator test.
 
 ## Not completed
 
@@ -17,4 +19,4 @@ Comprehensive requested patterns, confirmation/quality scoring, source authoriza
 
 ## Exact next steps
 
-Run all backend and three Node suites, inspect changes and secrets, trigger Android CI on current branch if permitted, wait for run and verify metadata. Update checkpoint/ledger with actual outcome, preserve all user work and explicitly report any failure. No available verified broker source or physical device; never label an import LIVE or enable operational directions.
+Next: verify a genuinely authorized free source and actual market identity on a consented device; implement calendar-aware persistent cycle tracking, full candle-only strategy/confirmation and chronological outcome backtesting; then atomic generation-bound source validation and publication, complete native UX and device tests. Do not activate signals until every prerequisite is independently evidenced. No verified broker source or physical device is available; never label an import LIVE or enable operational directions.

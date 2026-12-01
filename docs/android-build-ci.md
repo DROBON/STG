@@ -1,6 +1,12 @@
 # Android CI checkpoint — 2026-12-01
 
-## Latest verified debug APK — 2026-12-01
+## Candle research companion debug APK — 2026-12-01
+
+[Android CI run 46733171262](https://github.com/DROBON/STG/actions/runs/46733171262) built commit `5687ef6e55bde758ca03a3918b1030bb3c238479`: APK `STG-Analyzer-debug.apk`, 852367 bytes, SHA-256 `619df506b1fa9f7c6f330cee101e428af24095ae5daf7416af28b121507ff405`, `com.stg.marketsync` version 0.3.0/code 3, min SDK 26/target 35. Nine Kotlin unit tests passed; runner verified its debug signature, uploaded, retried download, and checked bytes/hash. [Download artifact 15533697528](https://github.com/DROBON/STG/actions/runs/46733171262/artifacts/15533697528) before 2026-12-15; GitHub access may be required. The sandbox cannot reach external artifact storage; verification was on the GitHub runner. Device install and behavior not tested. The APK does not embed the separate Python research engine/dashboard.
+
+Prior run `46732724476` built and signed but failed at artifact re-download because the named artifact was not found at that point. The workflow now uses upload output ID and a bounded retry. In the successful run, the first attempt still failed with artifact ID not found, but retry passed. The root cause of intermittent visibility was not independently established. A successful retry and final byte/hash check are not a device test.
+
+## Previous verified debug APK — 2026-12-01
 
 [Android run 46723330866](https://github.com/DROBON/STG/actions/runs/46723330866), push commit `5be82db208cc54327eb5c4463e713ceed22aa303`, succeeded. The runner assembled the debug APK, passed 9 Android unit tests (0 failed, 0 skipped), checked package/SDK, ran `apksigner verify`, uploaded the artifact, downloaded it on the runner and verified the hash and byte equality. APK `STG-Analyzer-debug.apk`: 852,287 bytes, SHA-256 `18b86faa730549866eeb3d0c24577cc62fae3d403c90b7c270285695b5353346`; package `com.stg.marketsync`, version `0.2.0` (code 2), minimum SDK 26, target SDK 35. Download [artifact 15527987103](https://github.com/DROBON/STG/actions/runs/46723330866/artifacts/15527987103) while retained (expires 2026-12-15; GitHub access may be required). Debug signature verification does not establish publisher identity. Sandbox download was blocked by the artifact storage network (EOF); verification was runner-side, not local. Installation and device behavior have not been tested.
 

@@ -38,9 +38,13 @@
       for (const cycle of data.cycles.slice(0, 2000)) {
         const line = document.createElement('li');
         const meta = cycle.microstructure;
-        const names = Array.isArray(cycle.patterns) ? cycle.patterns.map(p => String(p.name).slice(0, 60)).join(', ') : '';
+        const names = Array.isArray(cycle.patterns) ? cycle.patterns.map(p => `${String(p.name).slice(0, 60)} (${String(p.rule).slice(0, 160)})`).join(', ') : '';
+        const gates = Array.isArray(cycle.gates) ? cycle.gates.map(g => `${String(g.id).slice(0, 40)}: ${String(g.status).slice(0, 15)}`).join(', ') : '';
+        const context = cycle.context;
         line.textContent = `${cycle.timestamp || 'Unknown time'} · ${cycle.cycle || 'INVALID'} · BLOCK · ${cycle.reason || ''}` +
-          (meta ? ` · ${meta.direction} · body ${meta.body} · upper/lower wick ${meta.upper_wick}/${meta.lower_wick}` : '') + (names ? ` · unconfirmed: ${names}` : '');
+          (meta ? ` · ${meta.direction} · body ${meta.body} · upper/lower wick ${meta.upper_wick}/${meta.lower_wick}` : '') +
+          (context ? ` · structure ${context.structure} · regime ${context.regime}` : '') +
+          (names ? ` · unconfirmed: ${names}` : '') + (gates ? ` · gates: ${gates}` : '');
         list.append(line);
       }
       status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Not live, not trading advice.`;
