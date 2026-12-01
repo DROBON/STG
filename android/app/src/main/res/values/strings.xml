@@ -1,0 +1,3 @@
+<resources>
+    <string name="accessibility_description">Reads only the configured market header element from the chosen app while monitoring is enabled. No passwords, balances, screenshots or unrelated text are collected. This integration is experimental and requires device verification.</string>
+</resources>
