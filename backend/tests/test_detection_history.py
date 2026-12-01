@@ -69,6 +69,15 @@ class HistoryTests(unittest.TestCase):
         os.chmod(self.path, 0o600)
         with self.assertRaises(ValueError): DetectionHistory(self.path)
 
+    def test_refuses_to_migrate_unrelated_existing_database(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute('CREATE TABLE user_data(value TEXT)')
+            db.execute("INSERT INTO user_data VALUES ('keep me')")
+        os.chmod(self.path, 0o600)
+        with self.assertRaises(ValueError): DetectionHistory(self.path)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT value FROM user_data').fetchone()[0], 'keep me')
+
     def test_database_error_does_not_generate_signal(self):
         history = DetectionHistory(self.path)
         state = State(history)

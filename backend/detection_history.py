@@ -25,7 +25,7 @@ class DetectionHistory:
         fd = os.open(self.path, flags, 0o600)
         try:
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError('history file must be a private regular file owned by this user')
         finally:
             os.close(fd)
@@ -35,8 +35,17 @@ class DetectionHistory:
             if version > 1:
                 raise ValueError('unsupported database version')
             if version == 0:
-                db.execute('CREATE TABLE IF NOT EXISTS observations (id INTEGER PRIMARY KEY, observed_at REAL NOT NULL, asset TEXT NOT NULL, market_type TEXT NOT NULL)')
+                existing = db.execute("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+                if existing:
+                    raise ValueError('unrecognized existing database; refusing migration')
+                db.execute('CREATE TABLE observations (id INTEGER PRIMARY KEY, observed_at REAL NOT NULL, asset TEXT NOT NULL, market_type TEXT NOT NULL)')
                 db.execute('PRAGMA user_version = 1')
+            objects = db.execute("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+            columns = db.execute('PRAGMA table_info(observations)').fetchall()
+            expected = [('id', 'INTEGER', 0, 1), ('observed_at', 'REAL', 1, 0),
+                        ('asset', 'TEXT', 1, 0), ('market_type', 'TEXT', 1, 0)]
+            if objects != [('table', 'observations')] or [(r[1], r[2], r[3], r[5]) for r in columns] != expected:
+                raise ValueError('unexpected database schema')
 
     def _connect(self):
         return sqlite3.connect(self.path, timeout=2)
