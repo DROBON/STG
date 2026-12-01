@@ -1,1 +1,17 @@
-# STG
+# STG — experimental Android market indicator
+
+This repository contains an experimental Android accessibility companion, a phone-local **WAIT-only** bridge and a local web dashboard. It is not ready for trading. Quotex identity, live data and Android behavior have not been verified on a device; no broker price, CALL/PUT, OCR, signal notifications or trading is implemented. OTC signals are disabled.
+
+The earlier backend/frontend were not committed and are absent. The new bridge and dashboard are minimal replacements, not the former analysis engine. Do not expose them to the network or share the token.
+
+- [Phone-only Termux setup and limitations](docs/phone-only-setup.md)
+- [Android build and earlier CI checkpoint](docs/android-build-ci.md)
+- [Device-testing checklist](docs/android-device-testing.md)
+- [Third-party repository research](docs/repository-research.md)
+- [Offline research backtest and feed limitations](docs/offline-research.md)
+- [Real-data readiness and blockers](docs/live-readiness.md)
+- [Offline candle comparison](docs/candle-comparison.md)
+
+The standalone offline backtest operates on a separately supplied historical CSV; the experimental external-FX adapter is not connected to the app or verified against its provider. Neither can establish broker-price compatibility or produce live signals.
+
+Run bridge tests: `python3 -m unittest discover -s backend/tests -v`. Check the dependency-free dashboard using `node --check frontend/dashboard.js && node frontend/test-dashboard.js` (no build step). Build Android using `cd android && ./gradlew :app:assembleDebug :app:testDebugUnitTest` with JDK 17 and Android SDK 35, or use the Android GitHub Actions workflow. Only use an APK from a successful run and verify its checksum. A real-device test is still required.

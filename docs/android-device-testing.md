@@ -1,5 +1,7 @@
 # Android phone test procedure — not yet performed
 
+The original checklist below describes the external private HTTPS setup. A newly reconstructed same-phone, WAIT-only Termux bridge and Android certificate-pin configuration are documented in [phone-only setup](phone-only-setup.md); that path and its new APK have not yet been validated on a real device. The older `0.1.0` APK does not include it.
+
 **Safety:** This is an experimental research app. Do not place trades based on it. The Android overlay intentionally displays only WAIT; it cannot validate a broker price or show a qualified signal. The exact Quotex package, selected-header view ID and UI meaning are not yet known. A screen inspector may expose unrelated sensitive content; use a dedicated test device and do not save/share full UI dumps, account details or screenshots.
 
 ## Get a debug APK

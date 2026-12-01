@@ -85,6 +85,8 @@ jobs:
           "$tools/aapt" dump badging "$apk" > android/apk-artifact/badging.txt
           grep -F "package: name='com.stg.marketsync'" android/apk-artifact/badging.txt
           grep -F 'application-debuggable' android/apk-artifact/badging.txt
+          grep -F "sdkVersion:'26'" android/apk-artifact/badging.txt
+          grep -F "targetSdkVersion:'35'" android/apk-artifact/badging.txt
           "$tools/aapt" dump permissions "$apk" | tee android/apk-artifact/permissions.txt
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee android/apk-artifact/signature.txt
           (cd android/apk-artifact && sha256sum STG-Analyzer-debug.apk > SHA256SUMS && sha256sum -c SHA256SUMS)

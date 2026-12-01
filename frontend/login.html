@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>STG Local · Sign in</title><link rel="stylesheet" href="/dashboard.css"></head>
+<body class="login-page"><main class="login-card">
+  <div class="brand"><span class="brand-mark">S</span><span>STG <small>LOCAL BRIDGE</small></span></div>
+  <p class="eyebrow">PRIVATE DEVICE · EXPERIMENTAL</p>
+  <h1>Welcome back.</h1>
+  <p class="muted">Sign in with the local bridge token created on your phone. Your token is not saved in this page or sent to any external service.</p>
+  <form action="/dashboard/login" method="post" autocomplete="off">
+    <label for="token">Local bridge token</label>
+    <input id="token" type="password" name="token" minlength="32" maxlength="256" required autocomplete="off" placeholder="Enter your local token">
+    <button class="primary" type="submit">Open dashboard <span aria-hidden="true">→</span></button>
+  </form>
+  <div class="notice"><strong>Safety first.</strong> This dashboard only reports local, unverified observations. No live price, signals or trades are available.</div>
+  <p class="footer-note">Only open this page on your own device at 127.0.0.1. Never share your token.</p>
+</main></body></html>

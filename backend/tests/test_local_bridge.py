@@ -1,0 +1,296 @@
+import datetime as dt
+import http.client
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from urllib.parse import urlencode
+
+from backend.local_bridge import LocalServer, State, TTL
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def event(asset='EUR/USD', kind='NORMAL', when=None, **extra):
+    stamp = dt.datetime.fromtimestamp(time.time() if when is None else when, dt.timezone.utc).isoformat()
+    return {'asset': asset, 'market_type': kind, 'timestamp': stamp, 'confidence': 0.75,
+            'source': 'ACCESSIBILITY', 'quotex_foreground': True, 'status': 'DETECTED', **extra}
+
+
+class StateTests(unittest.TestCase):
+    def test_switch_is_wait_and_generation_changes(self):
+        state = State(); now = time.time()
+        first = state.update(event(when=now), now)
+        second = state.update(event('GBP/USD', when=now + 1), now + 1)
+        self.assertEqual(first['state'], 'WAIT')
+        self.assertEqual(second['detection']['asset'], 'GBP/USD')
+        self.assertGreater(second['generation'], first['generation'])
+        self.assertEqual(second['price']['status'], 'UNAVAILABLE')
+        self.assertFalse(second['data_status']['connected'])
+
+    def test_otc_and_unknown_fail_closed(self):
+        state = State(); now = time.time()
+        otc = state.update(event(kind='OTC', when=now), now)
+        self.assertIn('SIGNALS DISABLED', otc['reason'])
+        self.assertEqual(otc['signal'], 'WAIT')
+        missing_type = state.update(event(kind='UNKNOWN', when=now + 1), now + 1)
+        self.assertEqual(missing_type['detection']['status'], 'UNKNOWN')
+        self.assertEqual(missing_type['detection']['asset'], '')
+
+    def test_normal_to_otc_and_ambiguous_observation_clear(self):
+        state = State(); now = time.time()
+        normal = state.update(event(when=now), now)
+        otc = state.update(event(kind='OTC', when=now + 1), now + 1)
+        self.assertGreater(otc['generation'], normal['generation'])
+        self.assertEqual(otc['detection']['market_type'], 'OTC')
+        self.assertEqual(otc['signal'], 'WAIT')
+        ambiguous = event('EUR/USD', when=now + 2)
+        ambiguous['status'] = 'AMBIGUOUS'
+        unknown = state.update(ambiguous, now + 2)
+        self.assertGreater(unknown['generation'], otc['generation'])
+        self.assertEqual(unknown['detection']['asset'], '')
+        self.assertEqual(unknown['signal'], 'WAIT')
+
+    def test_inflight_work_rejected_for_switch_otc_and_aba(self):
+        state = State(); now = time.time()
+        state.update(event(when=now), now)
+        original = state.capture_observation(now)
+        self.assertTrue(state.observation_is_current(original, now))
+        state.update(event('GBP/USD', when=now + 1), now + 1)
+        self.assertFalse(state.observation_is_current(original, now + 1))
+        state.update(event(when=now + 2), now + 2)
+        self.assertFalse(state.observation_is_current(original, now + 2))
+        new = state.capture_observation(now + 2)
+        state.update(event(kind='OTC', when=now + 3), now + 3)
+        self.assertFalse(state.observation_is_current(new, now + 3))
+        self.assertEqual(state.status(now + 3)['signal'], 'WAIT')
+
+    def test_expiry_recovery_invalidates_previous_work_even_for_same_pair(self):
+        state = State(); now = time.time()
+        state.update(event(when=now), now)
+        old = state.capture_observation(now)
+        self.assertFalse(state.observation_is_current(old, now + TTL + 1))
+        state.update(event(when=now + TTL + 2), now + TTL + 2)
+        self.assertFalse(state.observation_is_current(old, now + TTL + 2))
+        self.assertTrue(state.observation_is_current(state.capture_observation(now + TTL + 2), now + TTL + 2))
+
+    def test_observation_from_different_state_never_matches(self):
+        first, second = State(), State(); now = time.time()
+        first.update(event(when=now), now)
+        second.update(event(when=now), now)
+        self.assertFalse(second.observation_is_current(first.capture_observation(now), now))
+
+    def test_equal_timestamp_conflict_clears_and_cannot_restore_market(self):
+        state = State(); now = time.time()
+        state.update(event(when=now), now)
+        old = state.capture_observation(now)
+        result = state.update(event('GBP/USD', when=now), now)
+        self.assertEqual(result['detection']['asset'], '')
+        self.assertEqual(result['signal'], 'WAIT')
+        self.assertFalse(state.observation_is_current(old, now))
+        result = state.update(event(when=now), now)
+        self.assertEqual(result['detection']['asset'], '')
+        self.assertEqual(result['signal'], 'WAIT')
+
+    def test_background_and_stale_clear(self):
+        state = State(); now = time.time()
+        state.update(event(when=now), now)
+        self.assertEqual(state.status(now + TTL + 1)['detection']['status'], 'STALE')
+        background = event(when=now + 1); background.update(quotex_foreground=False, status='QUOTEX_BACKGROUND')
+        self.assertEqual(state.update(background, now + 1)['detection']['asset'], '')
+
+    def test_future_and_out_of_order_do_not_poison_watermark(self):
+        state = State(); now = time.time()
+        with self.assertRaises(ValueError): state.update(event(when=now + 1000), now)
+        state.update(event(when=now), now)
+        with self.assertRaises(ValueError): state.update(event('GBP/USD', when=now - 1), now)
+        self.assertEqual(state.status(now)['detection']['asset'], 'EUR/USD')
+        self.assertEqual(state.update(event('GBP/USD', when=now + 1), now + 1)['detection']['asset'], 'GBP/USD')
+
+    def test_invalid_confidence_and_source_rejected(self):
+        state = State(); now = time.time()
+        for bad in [float('nan'), float('inf'), -1, 1.1, True, None]:
+            e = event(when=now); e['confidence'] = bad
+            with self.assertRaises(ValueError): state.update(e, now)
+        e = event(when=now); e['source'] = 'OCR'
+        with self.assertRaises(ValueError): state.update(e, now)
+
+
+class TlsIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.config = Path(cls.tmp.name) / 'config'
+        env = os.environ.copy(); env['STG_PHONE_DIR'] = str(cls.config)
+        cls.setup_output = subprocess.check_output(['sh', str(ROOT / 'backend/setup_phone.sh')], env=env, text=True)
+        cls.token = (cls.config / 'token').read_text().strip()
+        cls.server = LocalServer(('127.0.0.1', 0), cls.token.encode())
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cls.config / 'cert.pem', cls.config / 'key.pem')
+        cls.server.socket = context.wrap_socket(cls.server.socket, server_side=True)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True); cls.thread.start()
+        cls.client_context = ssl.create_default_context(cafile=str(cls.config / 'cert.pem'))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown(); cls.server.server_close(); cls.thread.join(); cls.tmp.cleanup()
+
+    def call(self, method, path, payload=None, token=None, origin=None, context=None):
+        connection = http.client.HTTPSConnection('127.0.0.1', self.server.server_port,
+                                                 context=context or self.client_context, timeout=3)
+        headers = {'X-Local-Token': self.token if token is None else token}
+        if origin is not None: headers['Origin'] = origin
+        body = None if payload is None else json.dumps(payload).encode()
+        connection.request(method, path, body, headers)
+        response = connection.getresponse(); status = response.status; data = json.loads(response.read()); connection.close()
+        return status, data
+
+    def raw_call(self, method, path, body=None, headers=None):
+        connection = http.client.HTTPSConnection('127.0.0.1', self.server.server_port, context=self.client_context, timeout=3)
+        connection.request(method, path, body=body, headers=headers or {})
+        response = connection.getresponse()
+        result = (response.status, dict(response.getheaders()), response.read())
+        connection.close()
+        return result
+
+    def login(self):
+        origin = f'https://127.0.0.1:{self.server.server_port}'
+        return self.raw_call('POST', '/dashboard/login', urlencode({'token': self.token}),
+                             {'Origin': origin, 'Content-Type': 'application/x-www-form-urlencoded'})
+
+    def test_dashboard_login_session_and_logout(self):
+        status, headers, body = self.raw_call('GET', '/')
+        self.assertEqual(status, 200)
+        self.assertIn(b'Local bridge token', body)
+        self.assertIn("default-src 'none'", headers['Content-Security-Policy'])
+        self.assertEqual(self.raw_call('GET', '/api/dashboard/status')[0], 401)
+        status, headers, body = self.login()
+        self.assertEqual(status, 303)
+        cookie = headers['Set-Cookie']
+        self.assertIn('HttpOnly', cookie)
+        self.assertIn('Secure', cookie)
+        self.assertIn('SameSite=Strict', cookie)
+        self.assertNotIn(self.token, cookie)
+        self.assertNotIn(self.token.encode(), body)
+        cookie_header = {'Cookie': cookie.split(';', 1)[0]}
+        self.assertIn(b'Market overview', self.raw_call('GET', '/', headers=cookie_header)[2])
+        status, _, body = self.raw_call('GET', '/api/dashboard/status', headers=cookie_header)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)['status']['signal'], 'WAIT')
+        self.assertNotIn(self.token.encode(), body)
+        headers = {**cookie_header, 'Origin': f'https://127.0.0.1:{self.server.server_port}'}
+        self.assertEqual(self.raw_call('POST', '/dashboard/logout', headers=headers)[0], 303)
+        self.assertEqual(self.raw_call('GET', '/api/dashboard/status', headers=cookie_header)[0], 401)
+
+    def test_dashboard_reflects_local_observation_and_staleness(self):
+        _, headers, _ = self.login()
+        cookie = headers['Set-Cookie'].split(';', 1)[0]
+        self.assertEqual(self.call('POST', '/api/detection/event', event('GBP/USD'))[0], 200)
+        status, _, body = self.raw_call('GET', '/api/dashboard/status', headers={'Cookie': cookie})
+        self.assertEqual(status, 200)
+        result = json.loads(body)['status']
+        self.assertEqual(result['detection']['asset'], 'GBP/USD')
+        self.assertEqual(result['detection']['status'], 'UNVERIFIED')
+        self.assertEqual(result['signal'], 'WAIT')
+        self.assertEqual(result['price']['status'], 'UNAVAILABLE')
+        with self.server.state.lock:
+            self.server.state.event['timestamp'] = time.time() - TTL - 1
+        _, _, stale = self.raw_call('GET', '/api/dashboard/status', headers={'Cookie': cookie})
+        self.assertEqual(json.loads(stale)['status']['detection']['status'], 'STALE')
+        self.assertEqual(json.loads(stale)['status']['detection']['asset'], '')
+
+    def test_optional_history_requires_auth_and_contains_only_unverified_observations(self):
+        from backend.detection_history import DetectionHistory
+        history = DetectionHistory(self.config / 'detection-history.sqlite3')
+        previous = self.server.state
+        self.server.state = State(history)
+        try:
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/history')[0], 401)
+            self.assertEqual(self.call('POST', '/api/detection/event', event('GBP/USD'))[0], 200)
+            _, headers, _ = self.login()
+            cookie = headers['Set-Cookie'].split(';', 1)[0]
+            code, _, body = self.raw_call('GET', '/api/dashboard/history', headers={'Cookie': cookie})
+            self.assertEqual(code, 200)
+            result = json.loads(body)
+            self.assertEqual(result['observations'][0]['asset'], 'GBP/USD')
+            self.assertEqual(result['observations'][0]['status'], 'UNVERIFIED')
+            self.assertNotIn(self.token.encode(), body)
+            self.assertNotIn(b'CALL', body)
+            self.assertEqual(self.call('GET', '/api/history', token='wrong')[0], 401)
+        finally:
+            self.server.state = previous
+
+    def test_dashboard_rejects_cross_origin_and_host_rebinding(self):
+        form = urlencode({'token': self.token})
+        content = {'Content-Type': 'application/x-www-form-urlencoded'}
+        self.assertEqual(self.raw_call('POST', '/dashboard/login', form, content)[0], 403)
+        self.assertEqual(self.raw_call('POST', '/dashboard/login', form, {**content, 'Origin': 'https://evil.example'})[0], 403)
+        self.assertEqual(self.raw_call('GET', '/', headers={'Host': 'evil.example'})[0], 403)
+        self.assertEqual(self.call('POST', '/api/detection/event', event(), origin=f'https://127.0.0.1:{self.server.server_port}')[0], 403)
+
+    def test_expired_dashboard_session_is_rejected(self):
+        _, headers, _ = self.login()
+        cookie = headers['Set-Cookie'].split(';', 1)[0]
+        session = cookie.split('=', 1)[1]
+        with self.server.session_lock:
+            self.server.sessions[session] = time.monotonic() - 1
+        self.assertEqual(self.raw_call('GET', '/api/dashboard/status', headers={'Cookie': cookie})[0], 401)
+
+    def test_login_rate_limit(self):
+        origin = f'https://127.0.0.1:{self.server.server_port}'
+        headers = {'Origin': origin, 'Content-Type': 'application/x-www-form-urlencoded'}
+        with self.server.session_lock: self.server.login_attempts.clear()
+        try:
+            for _ in range(8):
+                self.assertEqual(self.raw_call('POST', '/dashboard/login', 'token=wrong', headers)[0], 401)
+            self.assertEqual(self.raw_call('POST', '/dashboard/login', 'token=wrong', headers)[0], 429)
+        finally:
+            with self.server.session_lock: self.server.login_attempts.clear()
+
+    def test_permissions_and_idempotent_setup(self):
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o700)
+        for name in ('token', 'key.pem', 'cert.pem'):
+            self.assertEqual((self.config / name).stat().st_mode & 0o777, 0o600)
+        before = [(self.config / n).read_bytes() for n in ('token', 'key.pem', 'cert.pem')]
+        env = os.environ.copy(); env['STG_PHONE_DIR'] = str(self.config)
+        subprocess.check_output(['sh', str(ROOT / 'backend/setup_phone.sh')], env=env)
+        self.assertEqual(before, [(self.config / n).read_bytes() for n in ('token', 'key.pem', 'cert.pem')])
+        self.assertNotIn(self.token, self.setup_output)
+
+    def test_https_auth_and_browser_origin(self):
+        self.assertEqual(self.call('GET', '/api/status', token='bad')[0], 401)
+        self.assertEqual(self.call('GET', '/api/status', origin='https://example.com')[0], 403)
+        self.assertEqual(self.call('GET', '/api/status')[0], 200)
+
+    def test_post_and_wait_response(self):
+        code, body = self.call('POST', '/api/detection/event?defer_analysis=true', event())
+        self.assertEqual(code, 200)
+        self.assertEqual(body['status']['signal'], 'WAIT')
+        self.assertEqual(body['status']['detection']['asset'], 'EUR/USD')
+        self.assertEqual(body['status']['detection']['status'], 'UNVERIFIED')
+        self.assertEqual(body['status']['price']['status'], 'UNAVAILABLE')
+
+    def test_invalid_and_oversized_requests(self):
+        self.assertEqual(self.call('POST', '/api/detection/event', {'bad': 'data'})[0], 400)
+        self.assertEqual(self.call('POST', '/api/detection/event', {'x': 'x' * 3000})[0], 400)
+
+    def test_status_command_hides_token(self):
+        result = subprocess.check_output(['python3', str(ROOT / 'backend/status_phone.py'),
+                                          '--config-dir', str(self.config), '--port', str(self.server.server_port)], text=True)
+        self.assertNotIn(self.token, result)
+        self.assertEqual(json.loads(result)['status']['signal'], 'WAIT')
+
+    def test_untrusted_certificate_is_rejected(self):
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            self.call('GET', '/api/status', context=ssl.create_default_context())
+
+    def test_binding_non_loopback_rejected(self):
+        with self.assertRaises(ValueError): LocalServer(('0.0.0.0', 0), b'fake')
+
+
+if __name__ == '__main__': unittest.main()

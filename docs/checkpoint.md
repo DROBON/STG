@@ -1,0 +1,7 @@
+# Recovery and work checkpoint
+
+2026-12-01: Work continues on `arena/aeab445c-stg`, originally based on `1fb12d7482541c9af43fd52c19002391e95f198b`. Before this completion attempt, a local ignored archive was saved as `android/apk-artifact/pre-completion-checkpoint.tar.gz`, SHA-256 `5883304caaafa0014bb1fae40ce1b010564a1eae80b98f6690b232a342d55a88`; it contains the project source/docs snapshot, not credentials or Git metadata. It is not a replacement for a private verified backup. Do not delete or overwrite user data.
+
+Unfinished: authorized verified Quotex-compatible live data including OTC, real device package/header verification, data/price matching, atomic generation-bound live signal publication, qualified live strategies, auto-feed scanning, signal notifications, signal history and actual performance, advanced backtest UI, full frontend screens, Android physical-device testing and security audit. Output remains WAIT-only. Historical tools and simulated unit-test inputs are not live evidence. No automatic trading.
+
+Prior Android CI run `46709061012` built version 0.2.0 and checked nine unit tests at `e66f18e`; this is not a physical-device test. Workflow dispatch attempted on 2026-12-01 returned GitHub HTTP 403 `Resource not accessible by integration`. Newer build evidence, if any, must be reported separately rather than inferred from that run. See [testing](testing.md), [readiness](live-readiness.md), [build](android-build-ci.md).

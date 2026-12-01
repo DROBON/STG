@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Phone-local, WAIT-only bridge. No feed, broker price, strategy, or trades.
+
+This is a small replacement for the unavailable earlier backend, not the former
+analysis engine. It listens only on IPv4 loopback and requires a bearer token and
+TLS. Market observations remain unverified and are kept in memory briefly.
+"""
+import argparse
+import datetime as dt
+import hmac
+import json
+import math
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import ssl
+import threading
+import time
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
+MAX_BODY = 2048
+TTL = 15
+SESSION_TTL = 900
+FRONTEND = Path(__file__).resolve().parent.parent / 'frontend'
+
+
+class State:
+    def __init__(self, history=None):
+        self.lock = threading.Lock()
+        self.event = None
+        self.last_timestamp = 0.0
+        self.generation = 0
+        self._instance = secrets.token_hex(16)  # Old jobs cannot match a replacement State.
+        self.history = history
+        self.history_error = False
+
+    def update(self, event, now=None):
+        now = time.time() if now is None else now
+        if not isinstance(event, dict):
+            raise ValueError('invalid event')
+        stamp = event.get('timestamp')
+        try:
+            if not isinstance(stamp, str) or len(stamp) > 40:
+                raise ValueError('invalid timestamp')
+            parsed = dt.datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+            if parsed.tzinfo is None:
+                raise ValueError('missing timezone')
+            timestamp = parsed.timestamp()
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError('invalid timestamp') from exc
+        # Never let future data poison the watermark.
+        if not math.isfinite(timestamp) or timestamp > now + 5 or timestamp < now - TTL:
+            raise ValueError('stale or future event')
+        confidence = event.get('confidence')
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not math.isfinite(confidence) or not 0 <= confidence <= 1:
+            raise ValueError('invalid confidence')
+        if event.get('source') != 'ACCESSIBILITY' or not isinstance(event.get('quotex_foreground'), bool):
+            raise ValueError('invalid source')
+        asset, market_type = event.get('asset'), event.get('market_type')
+        recognized = (event['quotex_foreground'] and event.get('status') == 'DETECTED' and
+                      isinstance(asset, str) and bool(PAIR.fullmatch(asset)) and market_type in ('NORMAL', 'OTC'))
+        if not recognized:
+            asset, market_type = '', 'UNKNOWN'
+        with self.lock:
+            if timestamp < self.last_timestamp:
+                raise ValueError('out-of-order event')
+            previous = (self.event['asset'], self.event['market_type']) if self.event else ('', 'UNKNOWN')
+            # Equal timestamps cannot establish which contradictory observation is newer.
+            # Clear instead of letting a delayed event restore the previous market.
+            if self.event and timestamp == self.last_timestamp and previous != (asset, market_type):
+                asset, market_type, recognized = '', 'UNKNOWN', False
+            expired = bool(self.event and not -5 <= now - self.event['timestamp'] <= TTL)
+            self.last_timestamp = timestamp
+            changed = previous != (asset, market_type) or bool(expired and asset)
+            if changed:
+                self.generation += 1
+            self.event = {'asset': asset, 'market_type': market_type, 'timestamp': timestamp,
+                          'confidence': confidence if recognized else 0.0}
+            if changed and self.history is not None:
+                try:
+                    self.history.record(timestamp, asset, market_type, now)
+                    self.history_error = False
+                except (sqlite3.Error, OSError):
+                    self.history_error = True  # No raw exception or sensitive input is logged.
+            return self._status(now)
+
+    def capture_observation(self, now=None):
+        """Capture an unverified identity for future asynchronous work, never a signal."""
+        now = time.time() if now is None else now
+        with self.lock:
+            status = self._status(now)
+            detection = status['detection']
+            if detection['status'] != 'UNVERIFIED':
+                return None
+            return (self._instance, self.generation, detection['asset'], detection['market_type'])
+
+    def observation_is_current(self, observation, now=None):
+        """Reject work captured before a switch or expiry, including ABA switches.
+
+        This is only a concurrency primitive. A match does not verify the app,
+        data source, broker-price compatibility, or authorize a signal.
+        """
+        now = time.time() if now is None else now
+        with self.lock:
+            status = self._status(now)
+            detection = status['detection']
+            return (observation is not None and detection['status'] == 'UNVERIFIED' and
+                    observation == (self._instance, self.generation, detection['asset'], detection['market_type']))
+
+    def status(self, now=None):
+        with self.lock:
+            return self._status(time.time() if now is None else now)
+
+    def _status(self, now):
+        event = self.event
+        fresh = bool(event and -5 <= now - event['timestamp'] <= TTL)
+        asset = event['asset'] if fresh else ''
+        kind = event['market_type'] if fresh else 'UNKNOWN'
+        reason = ('OTC DATA UNAVAILABLE — SIGNALS DISABLED' if kind == 'OTC' else
+                  'NO VERIFIED BROKER PRICE OR LIVE FEED' if asset else 'MARKET UNKNOWN OR STALE')
+        return {'state': 'WAIT', 'signal': 'WAIT', 'reason': reason,
+                'generation': self.generation,
+                'detection': {'asset': asset, 'market_type': kind,
+                              'observed_at': dt.datetime.fromtimestamp(event['timestamp'], dt.timezone.utc).isoformat() if fresh and asset else None,
+                              'status': 'UNVERIFIED' if asset else ('STALE' if event and not fresh else 'UNKNOWN')},
+                'data_status': {'connected': False, 'fresh': False, 'source': '', 'status': 'UNAVAILABLE'},
+                'history_status': 'DISABLED' if self.history is None else ('ERROR' if self.history_error else 'ENABLED'),
+                'price': {'value': None, 'status': 'UNAVAILABLE'}}
+
+
+class LocalServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+
+    def __init__(self, address, token, state=None):
+        if address[0] != '127.0.0.1':
+            raise ValueError('loopback only')
+        super().__init__(address, Handler)
+        self.token = token
+        self.state = state or State()
+        self.session_lock = threading.Lock()
+        self.sessions = {}
+        self.login_attempts = []
+
+    def issue_session(self):
+        now = time.monotonic()
+        with self.session_lock:
+            self.sessions = {key: expiry for key, expiry in self.sessions.items() if expiry > now}
+            if len(self.sessions) >= 16:
+                return None
+            session = secrets.token_urlsafe(32)
+            self.sessions[session] = now + SESSION_TTL
+            return session
+
+    def session_valid(self, session):
+        if not re.fullmatch(r'[A-Za-z0-9_-]{43}', session):
+            return False
+        with self.session_lock:
+            return self.sessions.get(session, 0) > time.monotonic()
+
+    def allow_login_attempt(self):
+        now = time.monotonic()
+        with self.session_lock:
+            self.login_attempts = [t for t in self.login_attempts if now - t < 60]
+            if len(self.login_attempts) >= 8:
+                return False
+            self.login_attempts.append(now)
+            return True
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'STG-Local/1'
+    sys_version = ''
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(5)
+
+    def log_message(self, *_args):
+        pass  # Never log tokens, raw observations or URLs.
+
+    def send_bytes(self, status, body, content_type, headers=()):
+        self.send_response(status)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        self.send_header('Content-Length', str(len(body)))
+        for key, value in headers:
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def reply(self, status, data):
+        self.send_bytes(status, json.dumps(data, ensure_ascii=True, separators=(',', ':')).encode(), 'application/json')
+
+    def valid_host(self):
+        return self.headers.get('Host', '').lower() == f'127.0.0.1:{self.server.server_port}'
+
+    def valid_origin(self):
+        return self.headers.get('Origin') == f'https://127.0.0.1:{self.server.server_port}'
+
+    def current_session(self):
+        try:
+            cookie = SimpleCookie(self.headers.get('Cookie', ''))
+            return cookie['stg_session'].value if 'stg_session' in cookie else ''
+        except CookieError:
+            return ''
+
+    def static_file(self, name, content_type):
+        try:
+            body = (FRONTEND / name).read_bytes()
+        except OSError:
+            self.reply(404, {'error': 'frontend unavailable'}); return
+        self.send_bytes(200, body, content_type)
+
+    def redirect(self, headers=()):
+        self.send_bytes(303, b'', 'text/plain; charset=utf-8', [('Location', '/'), *headers])
+
+    def authorized(self):
+        if self.headers.get('Origin') is not None:
+            self.reply(403, {'error': 'browser origin not allowed'})
+            return False
+        token = self.headers.get('X-Local-Token', '')
+        if not hmac.compare_digest(token.encode('utf-8'), self.server.token):
+            self.reply(401, {'error': 'unauthorized'})
+            return False
+        return True
+
+    def do_GET(self):
+        if not self.valid_host():
+            self.reply(403, {'error': 'invalid host'}); return
+        path = urlsplit(self.path).path
+        if path == '/':
+            name = 'dashboard.html' if self.server.session_valid(self.current_session()) else 'login.html'
+            self.static_file(name, 'text/html; charset=utf-8'); return
+        if path in ('/dashboard.css', '/dashboard.js', '/history.js'):
+            self.static_file(path[1:], 'text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8'); return
+        if path in ('/api/dashboard/status', '/api/dashboard/history'):
+            if self.headers.get('Origin') is not None and not self.valid_origin():
+                self.reply(403, {'error': 'invalid origin'}); return
+            if not self.server.session_valid(self.current_session()):
+                self.reply(401, {'error': 'session required'}); return
+            if path.endswith('/history'):
+                self.history_response(); return
+            self.reply(200, {'status': self.server.state.status()}); return
+        if not self.authorized(): return
+        if path == '/api/history':
+            self.history_response(); return
+        if path != '/api/status':
+            self.reply(404, {'error': 'not found'}); return
+        self.reply(200, {'status': self.server.state.status()})
+
+    def history_response(self):
+        history = self.server.state.history
+        if history is None:
+            self.reply(200, {'enabled': False, 'observations': []}); return
+        try:
+            rows = history.recent()
+        except (sqlite3.Error, OSError):
+            self.reply(503, {'error': 'history unavailable'}); return
+        self.reply(200, {'enabled': True, 'observations': rows})
+
+    def do_POST(self):
+        if not self.valid_host():
+            self.reply(403, {'error': 'invalid host'}); return
+        path = urlsplit(self.path).path
+        if path in ('/dashboard/login', '/dashboard/logout'):
+            if not self.valid_origin():
+                self.reply(403, {'error': 'invalid origin'}); return
+            if path == '/dashboard/logout':
+                session = self.current_session()
+                with self.server.session_lock:
+                    self.server.sessions.pop(session, None)
+                self.redirect([('Set-Cookie', 'stg_session=; Max-Age=0; Secure; HttpOnly; SameSite=Strict; Path=/')]); return
+            if not self.server.allow_login_attempt():
+                self.reply(429, {'error': 'too many attempts'}); return
+            try:
+                length = int(self.headers.get('Content-Length', '-1'))
+                if not 0 < length <= 512 or self.headers.get('Transfer-Encoding') or self.headers.get_content_type() != 'application/x-www-form-urlencoded':
+                    raise ValueError('invalid form')
+                fields = parse_qs(self.rfile.read(length).decode('utf-8'), strict_parsing=True, max_num_fields=1)
+                values = fields.get('token', [])
+                if set(fields) != {'token'} or len(values) != 1:
+                    raise ValueError('invalid form')
+                supplied = values[0].encode('utf-8')
+            except (ValueError, UnicodeError):
+                self.reply(400, {'error': 'invalid form'}); return
+            if not hmac.compare_digest(supplied, self.server.token):
+                self.reply(401, {'error': 'invalid token'}); return
+            session = self.server.issue_session()
+            if not session:
+                self.reply(503, {'error': 'too many sessions'}); return
+            self.redirect([('Set-Cookie', f'stg_session={session}; Max-Age={SESSION_TTL}; Secure; HttpOnly; SameSite=Strict; Path=/')]); return
+        if not self.authorized(): return
+        if path != '/api/detection/event':
+            self.reply(404, {'error': 'not found'}); return
+        try:
+            length = int(self.headers.get('Content-Length', '-1'))
+            if not 0 < length <= MAX_BODY or self.headers.get('Transfer-Encoding'):
+                raise ValueError('invalid size')
+            event = json.loads(self.rfile.read(length).decode('utf-8'))
+            status = self.server.state.update(event)
+        except (ValueError, UnicodeError, json.JSONDecodeError):
+            self.reply(400, {'error': 'invalid observation'}); return
+        self.reply(200, {'status': status})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--config-dir', type=Path, default=Path.home() / '.stg-phone')
+    parser.add_argument('--record-detections', action='store_true', help='opt in to private unverified detection history')
+    args = parser.parse_args()
+    if not 1024 <= args.port <= 65535:
+        parser.error('port must be 1024..65535')
+    token = (args.config_dir / 'token').read_bytes().strip()
+    if len(token) < 32 or len(token) > 256 or any(c < 33 or c > 126 for c in token):
+        raise SystemExit('Invalid local token. Run backend/setup_phone.sh first.')
+    history = None
+    if args.record_detections:
+        try:
+            if __package__:
+                from .detection_history import DetectionHistory
+            else:
+                from detection_history import DetectionHistory
+            history = DetectionHistory(args.config_dir / 'detection-history.sqlite3')
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise SystemExit('Cannot initialize private detection history; check directory permissions and database.') from exc
+    server = LocalServer(('127.0.0.1', args.port), token, State(history))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(str(args.config_dir / 'cert.pem'), str(args.config_dir / 'key.pem'))
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    print(f'STG local bridge on https://127.0.0.1:{args.port} — WAIT only', flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == '__main__':
+    main()

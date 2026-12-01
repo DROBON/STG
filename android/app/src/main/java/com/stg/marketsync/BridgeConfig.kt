@@ -18,6 +18,8 @@ object BridgeConfig {
     fun packageName(context: Context) = prefs(context).getString("package", "") ?: ""
     fun viewId(context: Context) = prefs(context).getString("view_id", "") ?: ""
     fun url(context: Context) = prefs(context).getString("url", "") ?: ""
+    fun certificatePin(context: Context) = prefs(context).getString("certificate_pin", "") ?: ""
+    data class Connection(val endpoint: String, val token: String, val certificatePin: String)
 
     private fun key(): java.security.Key {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -27,28 +29,29 @@ object BridgeConfig {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         return generator.generateKey()
     }
-    @Synchronized fun save(context: Context, pkg: String, id: String, url: String, token: String) {
+    @Synchronized fun save(context: Context, pkg: String, id: String, url: String, token: String, pin: String = "") {
         require(pkg.matches(Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")))
         require(id.startsWith("$pkg:id/") && id.substringAfter(":id/").matches(Regex("[a-zA-Z0-9_]+")))
-        val uri = java.net.URI(url)
-        require(uri.scheme == "https" && uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null && (uri.path.isNullOrEmpty() || uri.path == "/"))
-        require(token.length >= 32)
+        require(LocalTls.valid(url, pin))
+        require(token.length in 32..256)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val encrypted = cipher.iv + cipher.doFinal(token.toByteArray(Charsets.UTF_8))
         prefs(context).edit().putString("package", pkg).putString("view_id", id)
-            .putString("url", url.trimEnd('/')).putString("token", Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
+            .putString("url", url.trimEnd('/')).putString("certificate_pin", LocalTls.normalizePin(pin))
+            .putString("token", Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
     }
     @Synchronized fun forget(context: Context) {
         prefs(context).edit().clear().apply()
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         if (store.containsAlias(ALIAS)) store.deleteEntry(ALIAS)
     }
-    @Synchronized fun connection(context: Context): Pair<String, String>? {
+    @Synchronized fun connection(context: Context): Connection? {
         val endpoint = url(context)
         val secret = token(context) ?: return null
-        if (endpoint.isEmpty()) return null
-        return endpoint to secret
+        val pin = certificatePin(context)
+        if (!LocalTls.valid(endpoint, pin)) return null
+        return Connection(endpoint, secret, pin)
     }
     @Synchronized fun token(context: Context): String? = try {
         val encrypted = Base64.decode(prefs(context).getString("token", ""), Base64.NO_WRAP)

@@ -1,0 +1,5 @@
+# Market detection
+
+The Android AccessibilityService is opt-in and reads only the exact user-configured resource ID in the selected foreground package, excluding password views. A single visible element must contain a supported pair with an explicit NORMAL or OTC marker; otherwise it clears to UNKNOWN. The package and element are not independently verified as Quotex, and the fixed confidence field is a heuristic, not a calibrated probability. No actual Quotex UI, accessibility tree or screen lifecycle has been tested on a device. Do not guess the package, ID or market type. Monitoring stops on explicit stop and does not silently resume after process death; app/background lock behavior remains unverified.
+
+The bridge expires observations and uses generation identity and a local guard for future work, including ABA and timestamp ties. Its current output remains WAIT. The guard itself is not an atomic publishing pipeline. OCR/MediaProjection is not implemented. See [device tests](android-device-testing.md) and [readiness](live-readiness.md).
