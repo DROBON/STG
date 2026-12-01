@@ -5,6 +5,14 @@ plugins {
 android {
     namespace = "com.stg.marketsync"
     compileSdk = 35
+    // AGP defaults Java to 1.8 while Kotlin uses the JDK target; keep them aligned.
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
     defaultConfig {
         applicationId = "com.stg.marketsync"
         minSdk = 26
