@@ -13,6 +13,11 @@ import itertools
 import re
 import statistics
 
+if __package__:
+    from .critical_gates import historical_gates
+else:
+    from critical_gates import historical_gates
+
 VERSION = 'candle-research-0.1'
 PAIR = re.compile(r'^[A-Z]{3}/[A-Z]{3,4}$')
 MAX_ROWS = 500
@@ -309,6 +314,7 @@ def _analyze_csv(csv_text, asset, market_type, period, as_of=None):
                             'reason': 'MARKET_NOT_VERIFIED', 'microstructure': details, 'patterns': detected,
                             'sequence': sequence(history), 'confirmed_swings': swings[-6:],
                             'context': structure_context(history, swings),
+                            'critical_gate_inventory': historical_gates(sequence_compromised=sequence_compromised),
                             'gates': [{'id':'MARKET_IDENTITY', 'status':'UNKNOWN', 'critical':True},
                                       {'id':'SOURCE_AND_COMPATIBILITY', 'status':'UNKNOWN', 'critical':True},
                                       {'id':'LIVE_FRESHNESS', 'status':'UNKNOWN', 'critical':True},

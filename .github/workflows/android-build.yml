@@ -56,6 +56,9 @@ jobs:
       - name: Run local Android unit tests
         working-directory: android
         run: bash ci/run-with-diagnostics.sh ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
+      - name: Run Android lint
+        working-directory: android
+        run: bash ci/run-with-diagnostics.sh ./gradlew --no-daemon --stacktrace :app:lintDebug
       - name: Summarize Android unit test results
         shell: bash
         run: |

@@ -1,0 +1,204 @@
+package com.stg.marketsync
+
+import android.app.Activity
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.DisplayMetrics
+
+/** User-consented, non-persistent diagnostic capture. No image is saved, logged or sent. */
+class ScreenCaptureService : Service() {
+    companion object {
+        const val START = "com.stg.marketsync.capture.START"
+        const val PAUSE = "com.stg.marketsync.capture.PAUSE"
+        const val RESUME = "com.stg.marketsync.capture.RESUME"
+        const val STOP = "com.stg.marketsync.capture.STOP"
+        @Volatile var active = false
+            private set
+    }
+    private val main = Handler(android.os.Looper.getMainLooper())
+    private lateinit var worker: HandlerThread
+    private lateinit var workerHandler: Handler
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    private var reader: ImageReader? = null
+    private var width = 0; private var height = 0; private var density = 0
+    private var crop = floatArrayOf(0f, 0f, 1f, 1f)
+    private var bull = 0; private var bear = 0
+    @Volatile private var generation = 0
+    @Volatile private var paused = false
+    @Volatile private var lastFrame = 0L
+    private var previousHash: Int? = null // Worker thread only.
+    private var finalStatus = "STOPPED"
+    private var finalDetail = "Capture stopped"
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() { fail("INTERRUPTED", "Android stopped screen sharing; fresh permission required") }
+        override fun onCapturedContentResize(width: Int, height: Int) {
+            if (width != this@ScreenCaptureService.width || height != this@ScreenCaptureService.height)
+                fail("RESYNC_REQUIRED", "Capture dimensions changed; stop and grant fresh permission")
+        }
+    }
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (active && !paused) {
+                val locked = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+                val interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+                if (locked || !interactive) { fail("INTERRUPTED", "Screen locked or off; permission must be requested again"); return }
+                if (SystemClock.elapsedRealtime() - lastFrame > 10000) { fail("INTERRUPTED", "No readable frames; permission must be requested again"); return }
+            }
+            main.postDelayed(this, 2000)
+        }
+    }
+    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onCreate() {
+        super.onCreate()
+        worker = HandlerThread("stg-screen-observation").apply { start() }
+        workerHandler = Handler(worker.looper)
+    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            START -> startCapture(intent)
+            PAUSE -> if (active && !paused) {
+                generation++; paused = true
+                display?.setSurface(null)
+                reader?.setOnImageAvailableListener(null, null); reader?.close(); reader = null
+                ScreenObservationState.set(ScreenObservationState.Snapshot("PAUSED", "No frames acquired; resume or stop"))
+            }
+            RESUME -> if (active && paused) {
+                try {
+                    generation++; paused = false; lastFrame = SystemClock.elapsedRealtime()
+                    val next = createReader(); reader = next
+                    display?.setSurface(next.surface) ?: error("Display unavailable")
+                    ScreenObservationState.set(ScreenObservationState.Snapshot("RESYNC_REQUIRED", "Waiting for a fresh frame; all prior observations discarded"))
+                } catch (_: Exception) { fail("INTERRUPTED", "Resume failed; fresh permission required") }
+            }
+            STOP -> { finalStatus = "STOPPED"; finalDetail = "Capture stopped by user"; stopSelf() }
+            else -> stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+    @Suppress("DEPRECATION")
+    private fun startCapture(intent: Intent) {
+        if (active) return
+        // A service must enter foreground before consuming the Android consent result.
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("screen_capture", "Screen observation", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        startForeground(1002, Notification.Builder(this, "screen_capture").setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentTitle("Screen observation active").setContentText("Screen sharing is on. Tap to pause or stop. No signals.")
+            .setContentIntent(open).setOngoing(true).build())
+        try {
+            val result = intent.getIntExtra("result", Activity.RESULT_CANCELED)
+            val data = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra("data", Intent::class.java) else intent.getParcelableExtra("data")
+            val area = intent.getFloatArrayExtra("crop") ?: error("No chart crop")
+            require(result == Activity.RESULT_OK && data != null && area.size == 4 && area.all { it.isFinite() && it in 0f..1f })
+            require(area[0] < area[2] && area[1] < area[3])
+            crop = area.copyOf(); bull = intent.getIntExtra("bull", 0); bear = intent.getIntExtra("bear", 0)
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealMetrics(metrics)
+            width = metrics.widthPixels; height = metrics.heightPixels; density = metrics.densityDpi
+            require(width in 1..8192 && height in 1..8192)
+            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val p = manager.getMediaProjection(result, data) ?: error("Projection unavailable")
+            projection = p; p.registerCallback(projectionCallback, main)
+            val r = createReader(); reader = r
+            display = p.createVirtualDisplay("STG user observation", width, height, density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, main) ?: error("Display unavailable")
+            active = true; paused = false; lastFrame = SystemClock.elapsedRealtime()
+            ScreenObservationState.set(ScreenObservationState.Snapshot("STARTING", "Waiting for screen frames; no verified market data"))
+            main.postDelayed(watchdog, 2000)
+        } catch (_: Exception) { fail("INTERRUPTED", "Capture could not start; fresh consent required") }
+    }
+    private fun createReader(): ImageReader {
+        val r = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        r.setOnImageAvailableListener({ source ->
+            val rev = generation
+            try {
+                val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+                image.use {
+                    if (paused || !active || rev != generation) return@use
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastFrame < 900) return@use
+                    lastFrame = now
+                    // Do not inspect pixels unless the separately enabled accessibility monitor
+                    // currently sees the user-selected package/header with an explicit NORMAL label.
+                    // This is a safety restriction, not verification of the app or market.
+                    val market = MarketState.capture()
+                    val observed = market.value
+                    if (!ScreenObservationPolicy.mayInspect(BridgeConfig.enabled(this), observed.detection,
+                            observed.type, observed.pair, observed.timestamp, System.currentTimeMillis())) {
+                        main.post { if (active && !paused && generation == rev) ScreenObservationState.set(
+                            ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Selected NORMAL header not currently observed; no pixels inspected. OTC is excluded.")) }
+                        return@use
+                    }
+                    if (image.width != width || image.height != height) { main.post { fail("RESYNC_REQUIRED", "Capture size changed") }; return@use }
+                    val l = (crop[0] * width).toInt().coerceIn(0, width - 1); val t = (crop[1] * height).toInt().coerceIn(0, height - 1)
+                    val rgt = (crop[2] * width).toInt().coerceIn(l + 1, width); val bot = (crop[3] * height).toInt().coerceIn(t + 1, height)
+                    val w = rgt - l; val h = bot - t
+                    if (w.toLong() * h > 2_000_000 || w > 4096 || h > 4096) { main.post { fail("INVALID", "Chart crop too large") }; return@use }
+                    val plane = image.planes[0]; val buf = plane.buffer; val pixels = IntArray(w * h)
+                    var hash = 1
+                    for (y in 0 until h) for (x in 0 until w) {
+                        val pos = (t + y) * plane.rowStride + (l + x) * plane.pixelStride
+                        val red = buf.get(pos).toInt() and 255; val green = buf.get(pos + 1).toInt() and 255; val blue = buf.get(pos + 2).toInt() and 255
+                        val rgb = (red shl 16) or (green shl 8) or blue
+                        pixels[y * w + x] = rgb
+                        if (x % 32 == 0 && y % 32 == 0) hash = 31 * hash + rgb
+                    }
+                    val result = ScreenCandleExtractor.extract(pixels, w, h, bull, bear)
+                    val changed = previousHash != null && previousHash != hash; previousHash = hash
+                    val newest = result.shapes.lastOrNull()
+                    val geometry = if (newest == null) "No candidate" else "Last color=${newest.direction}, range=${newest.bottom - newest.top + 1}px, body=${newest.bodyBottom - newest.bodyTop + 1}px, upper=${newest.bodyTop - newest.top}px, lower=${newest.bottom - newest.bodyBottom}px"
+                    val snapshot = ScreenObservationState.Snapshot(result.status,
+                        "$geometry; screen ${if (changed) "changed" else "unchanged or first frame"}. Unverified pixels; no price, candle time or closure.", System.currentTimeMillis(), result.shapes.size)
+                    main.post {
+                        val latest = MarketState.capture()
+                        val eligible = ScreenObservationPolicy.mayInspect(BridgeConfig.enabled(this), latest.value.detection,
+                            latest.value.type, latest.value.pair, latest.value.timestamp, System.currentTimeMillis())
+                        if (ScreenObservationPolicy.mayPublish(active, paused, rev, generation, market.revision, latest.revision, eligible)) ScreenObservationState.set(snapshot)
+                        else if (active && !paused && generation == rev) ScreenObservationState.set(
+                            ScreenObservationState.Snapshot("RESYNC_REQUIRED", "Market observation changed; frame discarded"))
+                    }
+                }
+            } catch (_: Exception) { main.post { if (active && generation == rev) fail("INTERRUPTED", "Frame processing failed") } }
+        }, workerHandler)
+        return r
+    }
+    private fun fail(status: String, detail: String) {
+        generation++; paused = true; finalStatus = status; finalDetail = detail
+        ScreenObservationState.set(ScreenObservationState.Snapshot(status, detail))
+        stopSelf()
+    }
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (active) fail("RESYNC_REQUIRED", "Orientation changed; request fresh permission")
+    }
+    override fun onDestroy() {
+        generation++; active = false; paused = true; main.removeCallbacks(watchdog)
+        reader?.setOnImageAvailableListener(null, null); display?.release(); display = null
+        reader?.close(); reader = null
+        projection?.unregisterCallback(projectionCallback); projection?.stop(); projection = null
+        worker.quitSafely()
+        ScreenObservationState.set(ScreenObservationState.Snapshot(finalStatus, finalDetail))
+        super.onDestroy()
+    }
+}

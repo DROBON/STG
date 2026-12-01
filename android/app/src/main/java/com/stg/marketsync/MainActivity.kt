@@ -4,6 +4,7 @@ import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityManager
 import android.app.Activity
+import android.media.projection.MediaProjectionManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -18,6 +19,31 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
+    private data class CaptureConfig(val crop: FloatArray, val bull: Int, val bear: Int)
+    private var pendingCapture: CaptureConfig? = null // Never persist or reuse the Android permission result.
+    private var scanView: TextView? = null
+    private val scanListener: (ScreenObservationState.Snapshot) -> Unit = {
+        scanView?.text = "Screen scan: ${it.status}\n${it.detail}\nCandidates: ${it.candidates}; last frame: ${if (it.observedAt == 0L) "none" else java.time.Instant.ofEpochMilli(it.observedAt)}\nMarket, timeframe and price: UNKNOWN. Signal: WAIT."
+    }
+    override fun onStart() { super.onStart(); ScreenObservationState.subscribe(scanListener) }
+    override fun onStop() { ScreenObservationState.unsubscribe(scanListener); super.onStop() }
+    @Deprecated("Android consent result is delivered here on supported API levels")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 42) return
+        val config = pendingCapture; pendingCapture = null
+        if (resultCode != RESULT_OK || data == null || config == null) {
+            ScreenObservationState.set(ScreenObservationState.Snapshot("STOPPED", "Capture permission denied or configuration lost; retry")); return
+        }
+        try {
+            startForegroundService(Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.START)
+                .putExtra("result", resultCode).putExtra("data", data).putExtra("crop", config.crop)
+                .putExtra("bull", config.bull).putExtra("bear", config.bear))
+        } catch (_: RuntimeException) { ScreenObservationState.set(ScreenObservationState.Snapshot("INTERRUPTED", "Cannot start capture service; request permission again")) }
+    }
+    private fun captureCommand(action: String) {
+        if (ScreenCaptureService.active) startService(Intent(this, ScreenCaptureService::class.java).setAction(action))
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }
@@ -51,6 +77,31 @@ class MainActivity : Activity() {
                 feedback.text = "Saved securely. Enable the accessibility service in Android settings, then start monitoring."
             } catch (_: Exception) { feedback.text = "Invalid settings: use an exact package/resource ID, HTTPS URL and token. For 127.0.0.1, enter the 64-digit certificate SHA-256; remote HTTPS must use system trust without a pin." }
         }
+        column.addView(TextView(this).apply {
+            text = "OPTIONAL SCREEN OBSERVATION — experimental. Android will ask permission to share the screen; private notifications, passwords and other apps may be visible to Android capture. Stop before opening sensitive content. Frames are processed in memory only, never saved or uploaded. Enable and start the configured accessibility header monitor first; pixels are inspected only while it reports a recent NORMAL header, which is still unverified and not a guarantee against sensitive content. Select the chart rectangle as left,top,right,bottom percentages of the captured screen and enter the chart's exact bullish and bearish RGB colors as six hex digits. Detection is color geometry only; overlays, text and other apps can cause false candidates. No OCR, exact prices, closure, market verification or trading signals. Rotation or capture resize stops the session and requires new consent."
+        })
+        val area = field("Chart crop: left,top,right,bottom percent (e.g. 5,20,90,80)")
+        val bull = field("Bullish chart RGB hex (e.g. 00ff00)")
+        val bear = field("Bearish chart RGB hex (e.g. ff0000)")
+        scanView = TextView(this).also { column.addView(it); scanListener(ScreenObservationState.current) }
+        button("Request permission and start screen observation") {
+            try {
+                require(!ScreenCaptureService.active)
+                val coords = area.text.toString().split(',').map { it.trim().toFloat() }
+                require(coords.size == 4 && coords.all { it.isFinite() && it in 0f..100f } && coords[0] < coords[2] && coords[1] < coords[3])
+                val b = bull.text.toString().trim(); val s = bear.text.toString().trim()
+                require(b.matches(Regex("[0-9a-fA-F]{6}")) && s.matches(Regex("[0-9a-fA-F]{6}")))
+                val bi = b.toInt(16); val si = s.toInt(16)
+                require(ScreenCandleExtractor.extract(intArrayOf(0), 1, 1, bi, si).status != "INVALID")
+                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si)
+                val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                @Suppress("DEPRECATION")
+                startActivityForResult(manager.createScreenCaptureIntent(), 42)
+            } catch (_: Exception) { pendingCapture = null; feedback.text = "Capture not started. Stop any existing capture, enter valid crop percentages and distinct RGB colors." }
+        }
+        button("Pause screen observation") { captureCommand(ScreenCaptureService.PAUSE) }
+        button("Resume screen observation") { captureCommand(ScreenCaptureService.RESUME) }
+        button("Stop screen observation") { captureCommand(ScreenCaptureService.STOP) }
         button("Open accessibility permission settings") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         button("Grant overlay permission") { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
         button("Allow notifications") {
@@ -74,6 +125,7 @@ class MainActivity : Activity() {
             }
         }
         button("Stop monitoring and overlay") {
+            captureCommand(ScreenCaptureService.STOP)
             BridgeConfig.setEnabled(this, false)
             MarketState.update(MarketState.Snapshot())
             BackendBridge.submit(this, null, false)
@@ -81,6 +133,7 @@ class MainActivity : Activity() {
             feedback.text = "Monitoring stopped."
         }
         button("Forget settings and encrypted token") {
+            captureCommand(ScreenCaptureService.STOP)
             BridgeConfig.setEnabled(this, false)
             MarketState.update(MarketState.Snapshot())
             BackendBridge.submit(this, null, false)
