@@ -38,6 +38,17 @@ SCAN_STATUSES = frozenset({'UNREPORTED', 'SCAN_STOPPED', 'SCAN_INTERRUPTED', 'SC
                            'RESYNC_REQUIRED', 'HEADER_UNAVAILABLE', 'MARKET_NOT_DETECTED',
                            'HEADER_OBSERVED_UNVERIFIED'})
 FRONTEND = Path(__file__).resolve().parent.parent / 'frontend'
+EVENT_FIELDS = frozenset(('asset', 'market_type', 'timestamp', 'confidence', 'source', 'quotex_foreground', 'status', 'scan_status'))
+
+
+def unique_json_object(pairs):
+    """Reject ambiguous duplicate keys rather than silently choosing a value."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate JSON key')
+        result[key] = value
+    return result
 
 
 class State:
@@ -55,7 +66,7 @@ class State:
 
     def update(self, event, now=None):
         now = time.time() if now is None else now
-        if not isinstance(event, dict):
+        if not isinstance(event, dict) or set(event) - EVENT_FIELDS:
             raise ValueError('invalid event')
         stamp = event.get('timestamp')
         try:
@@ -385,9 +396,9 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get('Content-Length', '-1'))
             if not 0 < length <= MAX_BODY or self.headers.get('Transfer-Encoding'):
                 raise ValueError('invalid size')
-            event = json.loads(self.rfile.read(length).decode('utf-8'))
+            event = json.loads(self.rfile.read(length).decode('utf-8'), object_pairs_hook=unique_json_object)
             status = self.server.state.update(event)
-        except (ValueError, UnicodeError, json.JSONDecodeError):
+        except (ValueError, UnicodeError, json.JSONDecodeError, RecursionError):
             self.reply(400, {'error': 'invalid observation'}); return
         self.reply(200, {'status': status})
 

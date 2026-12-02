@@ -270,7 +270,9 @@ class TlsIntegrationTests(unittest.TestCase):
         data = event()
         data.update(quality='VERIFIED', gate_evaluation={'decision':'CALL'}, source_quality='VERIFIED',
                     final_rescan='PASS', engine='REAL')
-        code, body = self.call('POST', '/api/detection/event', data)
+        code, _ = self.call('POST', '/api/detection/event', data)
+        self.assertEqual(code, 400)  # Forged evidence fields are rejected, not interpreted.
+        code, body = self.call('POST', '/api/detection/event', event())
         self.assertEqual(code, 200)
         status = body['status']
         self.assertEqual(status['signal'], 'WAIT')
@@ -285,6 +287,14 @@ class TlsIntegrationTests(unittest.TestCase):
                 self.assertEqual(provenance['revision'], status['observation_revision'])
                 self.assertIsNone(provenance['frame_id'])
                 self.assertIsNone(provenance['timeframe_seconds'])
+
+    def test_duplicate_json_keys_rejected_at_event_boundary(self):
+        before = self.server.state.status()['observation_revision']
+        payload = json.dumps(event())[:-1] + ',"source":"ACCESSIBILITY"}'
+        code, _, _ = self.raw_call('POST', '/api/detection/event', payload, {'X-Local-Token': self.token})
+        self.assertEqual(code, 400)
+        self.assertEqual(self.server.state.status()['observation_revision'], before)
+        self.assertEqual(self.server.state.status()['signal'], 'WAIT')
 
     def test_historical_replay_is_authenticated_and_cannot_activate_signal(self):
         path = '/api/dashboard/candle-replay'
