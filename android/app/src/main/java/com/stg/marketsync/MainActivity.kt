@@ -98,7 +98,8 @@ class MainActivity : Activity() {
         val bear = field("Bearish chart RGB hex (e.g. ff0000)")
         val allowOtc = CheckBox(this).apply { text = "Allow unverified OTC pixel inspection for this session (no signals)" }
         column.addView(allowOtc)
-        val allowOcr = CheckBox(this).apply { text = "Enable experimental on-device OCR for selected numeric label (never credentials)" }
+        column.addView(TextView(this).apply { text = "Optional ML Kit OCR runs on-device on your selected crop. Google states images and OCR output are not sent to Google, but the SDK may send device/app details and usage/performance metrics to Google and may contact its servers. Enable only if you consent to those metrics. Select a price-label region, never passwords, OTPs or credentials. OCR is not broker verification." })
+        val allowOcr = CheckBox(this).apply { text = "I consent to ML Kit metrics and opt in to local OCR for this session" }
         column.addView(allowOcr)
         val ocrArea = field("OCR crop within chart: left,top,right,bottom percent")
         scanView = TextView(this).also { column.addView(it); scanListener(ScreenObservationState.current) }

@@ -222,7 +222,7 @@ class ScreenCaptureService : Service() {
                                     val provider = ocr ?: LocalTextOcr().also { ocr = it }
                                     val read = provider.recognize(cropPixels, ow, oh, currentFrameId, observedAt)
                                     if (read.status == "OCR_FAILED") ocrFailed = true
-                                    ocrText = if (read.text != null) "${read.status}: ${read.text} (unverified, confidence unknown, box ${read.bounds})" else "${read.status}: ${read.reason}"
+                                    ocrText = if (read.text != null) "${read.status}: ${read.text} (unverified, model confidence ${read.confidence}, crop-relative box ${read.bounds})" else "${read.status}: ${read.reason}"
                                 } catch (_: Exception) { ocrFailed = true; ocrText = "OCR_UNAVAILABLE" }
                                 finally { cropPixels.fill(0) }
                             }
@@ -230,7 +230,7 @@ class ScreenCaptureService : Service() {
                         ScreenCandleExtractor.extract(pixels, w, h, bull, bear)
                     } finally { pixels.fill(0) } // Best effort; OS buffers are managed by Android.
                     val newest = result.shapes.lastOrNull()
-                    val geometry = if (newest == null) "No candidate" else "Last color=${newest.direction}, range=${newest.bottom - newest.top + 1}px, body=${newest.bodyBottom - newest.bodyTop + 1}px, upper=${newest.bodyTop - newest.top}px, lower=${newest.bottom - newest.bodyBottom}px"
+                    val geometry = if (newest == null) "No candidate" else "Last color=${newest.direction}, range=${newest.bottom - newest.top + 1}px, body=${newest.bodyBottom - newest.bodyTop + 1}px, upper=${newest.bodyTop - newest.top}px, lower=${newest.bottom - newest.bodyBottom}px, clipped=${newest.clipped}, completion=${newest.completion}"
                     val unchanged = health.state == "UNCHANGED_UNVERIFIED"
                     val snapshot = if (unchanged) ScreenObservationState.Snapshot("UNCHANGED_UNVERIFIED",
                         "Sampled crop unchanged for ${health.unchangedForMs} ms; feed freshness unknown, candidates cleared. A static market is not proof of a stalled feed.", System.currentTimeMillis())

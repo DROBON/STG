@@ -27,14 +27,18 @@ class LocalTextOcr : OcrProvider, AutoCloseable {
             callbackOwnsBitmap = true
             val result = Tasks.await(task, 4, TimeUnit.SECONDS)
             val lines = result.textBlocks.flatMap { it.lines }
-            val value = NumericOcrPolicy.select(lines.map { it.text })
-                ?: return OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, reason = "No single unambiguous dot-decimal line")
+            if (lines.size != 1) return OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, reason = "No single numeric line")
             val line = lines.single()
+            val confidence = line.confidence
+            val value = NumericOcrPolicy.select(listOf(line.text), confidence)
+                ?: return OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, confidence = confidence.takeIf { it.isFinite() && it in 0f..1f }, reason = "Low confidence or ambiguous numeric format")
             val box = line.boundingBox
                 ?: return OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, reason = "No bounding box")
-            // Confidence is not calibrated for this chart or broker; do not invent one.
-            return OcrProvider.Result("OCR_ESTIMATE", frameId, observedAtMs, value, null,
-                "Unverified on-device OCR; not a verified price", listOf(box.left, box.top, box.right, box.bottom))
+            if (box.left <= 0 || box.top <= 0 || box.right >= width || box.bottom >= height || box.isEmpty)
+                return OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, reason = "Text may be clipped")
+            // Model score is not calibrated for this chart and is not price correctness.
+            return OcrProvider.Result("OCR_ESTIMATE", frameId, observedAtMs, value, confidence,
+                "Unverified on-device OCR; confidence is not price accuracy", listOf(box.left, box.top, box.right, box.bottom))
         } catch (_: Exception) {
             // If processing did not start, recycle; otherwise task completion owns recycling.
             if (!callbackOwnsBitmap && !bitmap.isRecycled) bitmap.recycle()

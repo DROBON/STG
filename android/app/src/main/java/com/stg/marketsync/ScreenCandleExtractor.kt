@@ -5,7 +5,8 @@ import kotlin.math.abs
 /** Experimental color geometry only. Never yields a price, market identity or a trading signal. */
 object ScreenCandleExtractor {
     data class Shape(val direction: String, val left: Int, val right: Int, val top: Int, val bottom: Int,
-                     val bodyTop: Int, val bodyBottom: Int, val status: String = "PARTIAL")
+                     val bodyTop: Int, val bodyBottom: Int, val status: String = "PARTIAL",
+                     val clipped: Boolean = false, val completion: String = "UNKNOWN")
     data class Result(val shapes: List<Shape>, val status: String, val note: String)
 
     /** RGB colors must be explicitly supplied by the user. Coordinates are relative to the selected crop. */
@@ -42,7 +43,8 @@ object ScreenCandleExtractor {
                 val threshold = maxOf(2, (right - left + 1) / 2)
                 val bodyTop = rows.indexOfFirst { it >= threshold }; val bodyBottom = rows.indexOfLast { it >= threshold }
                 if (top >= 0 && bottom - top >= 2 && bodyTop >= 0 && bodyBottom >= bodyTop)
-                    shapes.add(Shape(if (color == 0) "BULLISH_COLOR" else "BEARISH_COLOR", left, right, top, bottom, bodyTop, bodyBottom))
+                    shapes.add(Shape(if (color == 0) "BULLISH_COLOR" else "BEARISH_COLOR", left, right, top, bottom, bodyTop, bodyBottom,
+                        clipped = left == 0 || right == width - 1 || top == 0 || bottom == height - 1))
             }
         }
         return Result(shapes.sortedBy { it.left }, if (shapes.isEmpty()) "MISSING" else "PARTIAL",

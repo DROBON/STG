@@ -81,6 +81,7 @@ class DualResearchTests(unittest.TestCase):
         self.assertEqual(len(gates), 28)
         self.assertTrue(all(g['timestamp'] == cycle['timestamp'] and g['timestamp_kind'] == 'UNVERIFIED_CANDLE_TIME' for g in gates.values()))
         self.assertTrue(all(g['severity'] == 'BLOCKING' and g['evidence'] and g['description'] for g in gates.values()))
+        self.assertTrue(all(g['source_frame_id'] is None and g['source_candle_ref']['row'] == cycle['row'] and g['required_condition'] for g in gates.values()))
         self.assertEqual(gates['OTC_CALIBRATION']['status'], 'FAIL')
         self.assertEqual(gates['OTC_CALIBRATION']['actual'], 'NOT_CALIBRATED')
         self.assertEqual(gates['PATTERN_EVIDENCE']['actual'], len(cycle['patterns']))

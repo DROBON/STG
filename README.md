@@ -1,6 +1,6 @@
 # STG — experimental Android market indicator
 
-This repository contains an experimental Android accessibility and opt-in screen-observation companion, a phone-local **WAIT-only** bridge and a local web dashboard. It is not ready for trading. QxBroker compatibility, broker prices, live data and Android behavior have not been verified on a device; no CALL/PUT, OCR, signal notifications or trading is implemented. Separate unverified NORMAL and OTC historical research paths are available, but signals for both remain disabled. See [candle replay](docs/candle-replay.md) and [screen observation](docs/screen-observation.md).
+This repository contains an experimental Android accessibility and opt-in screen-observation companion, a phone-local **WAIT-only** bridge and a local web dashboard. It is not ready for trading. QxBroker compatibility, broker prices, live data and Android behavior have not been verified on a device; no CALL/PUT, verified OCR, signal notifications or trading is implemented. Experimental opt-in numeric-label OCR uses bundled ML Kit on-device; its SDK may send metrics to Google, as disclosed in the app. Separate unverified NORMAL and OTC historical research paths are available, but signals for both remain disabled. See [candle replay](docs/candle-replay.md) and [screen observation](docs/screen-observation.md).
 
 The earlier backend/frontend were not committed and are absent. The new bridge and dashboard are minimal replacements, not the former analysis engine. Do not expose them to the network or share the token.
 

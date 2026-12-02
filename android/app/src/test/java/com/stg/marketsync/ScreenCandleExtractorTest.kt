@@ -17,7 +17,14 @@ class ScreenCandleExtractorTest {
         assertEquals(3, shape.top); assertEquals(18, shape.bottom)
         assertEquals(6, shape.bodyTop); assertEquals(15, shape.bodyBottom)
         assertEquals("PARTIAL", shape.status)
+        assertFalse(shape.clipped); assertEquals("UNKNOWN", shape.completion)
         assertTrue(result.note.contains("no verified OHLC"))
+    }
+    @Test fun candidatesTouchingCropAreMarkedClipped() {
+        val pixels = IntArray(32 * 24)
+        for (y in 0..7) for (x in 8..11) pixels[y * 32 + x] = 0x00ff00
+        val shape = ScreenCandleExtractor.extract(pixels, 32, 24, 0x00ff00, 0xff0000).shapes.single()
+        assertTrue(shape.clipped); assertEquals("UNKNOWN", shape.completion)
     }
     @Test fun absentOrAmbiguousColorsAreNeverVerified() {
         assertEquals("MISSING", ScreenCandleExtractor.extract(IntArray(64), 8, 8, 0xff0000, 0x00ff00).status)

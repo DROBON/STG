@@ -57,6 +57,8 @@ def dual_research_gates(*, sequence_compromised, engine, market_type, candle_tim
         applicable = 'YES' if key in {'ENGINE_MATCH', 'CANDLE_INTEGRITY', 'MISSING_DATA', 'PATTERN_EVIDENCE', 'MODEL_ANALYSIS_REVISION'} or (key == 'OTC_CALIBRATION' and market_type == 'OTC') else 'UNKNOWN'
         gates.append({'id': key, 'description': key.replace('_', ' ').lower(), 'status': status, 'critical': True,
                       'severity': 'BLOCKING', 'applicable': applicable, 'actual': actual, 'evidence': reason,
+                      'required_condition': 'Independently established ' + key.replace('_', ' ').lower(),
+                      'source_frame_id': None, 'source_candle_ref': {'row': analysis_revision, 'claimed_time': candle_timestamp},
                       'timestamp': candle_timestamp, 'timestamp_kind': 'UNVERIFIED_CANDLE_TIME', 'reason': reason})
     return gates
 
