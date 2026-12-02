@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from backend.dual_market_research import analyze_research_csv, research_walk_forward
+from backend.dual_market_research import analyze_research_csv, research_walk_forward, candle_walk_forward
 from backend.critical_gates import DUAL_GATE_IDS, dual_blocking_gates
 from backend.candle_intelligence import analyze_csv
 
@@ -89,6 +89,63 @@ class DualResearchTests(unittest.TestCase):
         self.assertEqual(run(dataset(4), 'OTC')['walk_forward_research']['status'], 'INSUFFICIENT_SAMPLE')
         self.assertEqual(run(dataset(50, kind='NORMAL'), 'NORMAL')['engine_id'], 'REAL_RESEARCH')
         with self.assertRaises(ValueError): research_walk_forward([{'cycle':'ANALYZED', 'decision':'CALL'}], 1, 1)
+
+    def test_candle_walk_forward_fits_only_prior_prefix_and_accounts_for_tests(self):
+        short = run(dataset(50), 'OTC')
+        extended = run(dataset(70), 'OTC')
+        wf = short['candle_walk_forward']
+        self.assertEqual(wf['status'], 'EXPERIMENTAL_UNVERIFIED')
+        self.assertEqual(wf['folds'][:2], extended['candle_walk_forward']['folds'][:2])
+        fold = wf['folds'][0]
+        self.assertEqual(fold['train_record_indices'], [0, 29])
+        self.assertEqual(fold['test_record_indices'], [30, 39])
+        self.assertEqual(fold['model'], 'INVERSE')
+        self.assertEqual(fold['training_same_rule']['incorrect'], 29)
+        self.assertEqual(fold['test_hypothetical']['correct'], 10)
+        self.assertEqual(sum(fold['test_hypothetical'][k] for k in ('eligible', 'unavailable_pair', 'noncontiguous_pair', 'neutral_prior', 'no_model')), 10)
+        # Future closes can change outcomes but cannot change the selected model.
+        changed = dataset(50).splitlines()
+        changed[32] = changed[32].replace('1.2', '.8')
+        newfold = run('\n'.join(changed) + '\n', 'OTC')['candle_walk_forward']['folds'][0]
+        self.assertEqual(fold['training_same_rule'], newfold['training_same_rule'])
+        self.assertEqual(fold['model'], newfold['model'])
+        self.assertNotEqual(fold['test_hypothetical'], newfold['test_hypothetical'])
+        self.assertEqual(short['signal'], 'BLOCK')
+        self.assertEqual(len(short['input_utf8_sha256']), 64)
+        self.assertNotEqual(short['input_utf8_sha256'], run('\n'.join(changed) + '\n', 'OTC')['input_utf8_sha256'])
+
+    def test_candle_walk_forward_exclusions_and_market_isolation(self):
+        gap = run(dataset(50, gap=32), 'OTC')['candle_walk_forward']['folds'][0]['test_hypothetical']
+        self.assertGreater(gap['unavailable_pair'], 0)
+        self.assertEqual(sum(gap[k] for k in ('eligible', 'unavailable_pair', 'noncontiguous_pair', 'neutral_prior', 'no_model')), 10)
+        insufficient = candle_walk_forward(run(dataset(8), 'OTC')['cycles'], 60, 3, 2, 10)
+        self.assertEqual(insufficient['folds'][0]['model'], 'INSUFFICIENT_OR_TIED_TRAINING')
+        self.assertEqual(insufficient['folds'][0]['test_hypothetical']['no_model'], 2)
+        self.assertEqual(run(dataset(50, kind='NORMAL'), 'NORMAL')['candle_walk_forward']['folds'],
+                         run(dataset(50, kind='OTC'), 'OTC')['candle_walk_forward']['folds'])  # identical independent input, no shared state
+        with self.assertRaises(ValueError):
+            candle_walk_forward([{'cycle':'ANALYZED', 'decision':'CALL'}], 60)
+
+    def test_candle_walk_forward_neutral_missing_tie_and_noncontiguous(self):
+        cycles = run(dataset(15), 'OTC')['cycles']
+        cycles[1]['microstructure']['direction'] = 'NEUTRAL'
+        cycles[4] = {'cycle': 'INVALID', 'decision': 'BLOCK'}
+        cycles[8]['timestamp'] = '2026-01-01T00:20:00+00:00'
+        fold = candle_walk_forward(cycles, 60, 10, 5, 20)['folds'][0]
+        train = fold['training_same_rule']
+        self.assertGreater(train['draw'], 0)
+        self.assertGreater(train['neutral_prior'], 0)
+        self.assertGreater(train['unavailable_pair'], 0)
+        self.assertGreater(train['noncontiguous_pair'], 0)
+        self.assertEqual(sum(train[k] for k in ('eligible', 'unavailable_pair', 'noncontiguous_pair', 'neutral_prior', 'no_model')), 10)
+        self.assertEqual(fold['model'], 'INSUFFICIENT_OR_TIED_TRAINING')
+        # Exactly tied direction outcomes also select no model even with sufficient sample.
+        tied = run(dataset(12), 'OTC')['cycles']
+        for i in range(12):
+            tied[i]['microstructure']['direction'] = ('BULLISH' if i % 4 in (0, 1, 3) else 'BEARISH')
+        result = candle_walk_forward(tied, 60, 9, 3, 2)['folds'][0]
+        self.assertEqual(result['training_same_rule']['correct'], result['training_same_rule']['incorrect'])
+        self.assertEqual(result['model'], 'INSUFFICIENT_OR_TIED_TRAINING')
 
     def test_gate_evidence_is_timestamped_and_never_verifies_import(self):
         report = run(dataset(1), 'OTC')

@@ -61,7 +61,9 @@
       }
       const wf = data.walk_forward_research;
       const foldCount = wf && wf.status === 'PARTITION_ONLY' && Array.isArray(wf.folds) ? Math.min(wf.folds.length, 200) : 0;
-      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Walk-forward partitions ${foldCount}; no model or outcome backtest. Not live, not trading advice.`;
+      const experiment = data.candle_walk_forward;
+      const experimentFolds = experiment && experiment.status === 'EXPERIMENTAL_UNVERIFIED' && Array.isArray(experiment.folds) ? Math.min(experiment.folds.length, 200) : 0;
+      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. Not live, not trading advice.`;
     } catch (_) {
       if (!document.hidden && version === requestVersion) clear('Import failed or unavailable. Verify CSV, market claim, size, pair and timeframe.');
     } finally {

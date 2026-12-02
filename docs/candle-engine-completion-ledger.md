@@ -17,9 +17,34 @@
 | RESCAN | NOT_IMPLEMENTED | `ScreenCaptureService.kt`, `critical_gates.py` | No pre-signal rescan or publication path | [bridge CI](https://github.com/DROBON/STG/actions/runs/46794443332), gate UNKNOWN; no device |
 | HISTORY_OUTCOME | NOT_IMPLEMENTED | `detection_history.py` | Existing unverified detection history only; no verified signal outcome history | Existing bridge tests; no source/outcomes |
 | SIGNAL | BLOCKED | `local_bridge.py`, `BubblePresentation.kt` | WAIT only; no CALL/PUT, final rescan, timing, lifecycle/outcomes | Regression tests; blocked on verified data and qualification |
-| REPLAY | PARTIAL | `candle_intelligence.py`, `dual_market_research.py`, `frontend/candle-replay.js` | Bounded offline research with input-order expanding-window partitions, not fitted walk-forward validation or outcome backtesting | Python/Node synthetic tests, future append test; no verified performance claim |
+| REPLAY | PARTIAL | `candle_intelligence.py`, `dual_market_research.py`, `frontend/candle-replay.js` | Bounded offline research with experimental past-only fit and hypothetical candle outcomes; idealized next-open assumption, not validated broker performance | Synthetic unit/HTTPS/Node tests, future mutation/append, gaps and exclusions; no verified performance claim |
 | SECURITY | PARTIAL | `local_bridge.py`, Android capture service | Local HTTPS/session, opt-in screen capture, no image storage/upload; Android/window-switch races remain | Controlled HTTPS tests; no security audit or device verification |
 | BUILD | IMPLEMENTED_NOT_DEVICE_VERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `a7a516f48f0f1934f3aab93a74d1b9b7e785474d` | [Android CI](https://github.com/DROBON/STG/actions/runs/46794967260), 27 tests and lint; [bridge CI](https://github.com/DROBON/STG/actions/runs/46794443332), 80 Python and three Node suites. Artifact in checkpoint; no device test |
+
+## 2026-12-01 requested A–P coding closure inventory
+
+Status is for each **whole requested module**, not a claim that all its subrequirements have been met. `PARTIAL` means working pieces exist but requested functionality is missing; external validation is listed independently. Evidence is synthetic unless specified. No module is counted complete simply because a stub or an inventory exists.
+
+| Requirement | Status | Evidence / remaining software work |
+|---|---|---|
+| A Scanner | PARTIAL | MediaProjection, frame identity/health and lifecycle guards; reliable chart detection/duplicate coverage and end-to-end processing incomplete. |
+| B OCR | PARTIAL | Opt-in bundled Latin numeric OCR with confidence/box policy; OCR-based pair/timeframe recognition and full integration missing. |
+| C Candle | PARTIAL | Single-frame user-scale OHLC estimates; multi-frame identity, calibration lifecycle and reliable time/closure unavailable. |
+| D Data | PARTIAL | Research adapter, normalization and unverified provenance; no authorized verified broker-connected feed/integrity path. |
+| E Pattern | PARTIAL | Several causal unconfirmed pattern shapes; comprehensive patterns and confirmation lifecycle absent. |
+| F Structure | PARTIAL | Delayed pivots and heuristic structure/BOS/CHoCH; complete retest and validated regimes absent. |
+| G Zone | PARTIAL | Prior pivot clusters/touch geometry; full zone lifecycle, strength and retest invalidation absent. |
+| H Real | PARTIAL | Isolated unverified research engine; end-to-end verified live analysis missing. |
+| I OTC | PARTIAL | Isolated unverified research/statistics; independent calibration and live analysis missing. |
+| J Gates | PARTIAL | 28 fail-closed records, only a subset assessed; independent live evaluator and tests for every gate missing. |
+| K Rescan | NOT_IMPLEMENTED | No final atomic frame/OCR/candle/gate rescan. |
+| L Signal | PARTIAL | WAIT/BLOCK guards exist; directional signal lifecycle, expiry/invalidation and evidence references absent. |
+| M History | PARTIAL | Optional private unverified detection history and research replay; signal and verified outcome history absent. |
+| N Backtest | PARTIAL | Experimental candle-only expanding-prefix fit and hypothetical out-of-sample counts, no authentic sample or broker validation; limited two-rule family, optimistic fills. |
+| O Integration | PARTIAL | Authenticated research replay to dashboard, live bridge WAIT only; Android OCR/candle through gate/rescan/results not connected. |
+| P Security | PARTIAL | Opt-in capture, local HTTPS/auth, privacy and origin tests; on-device lifecycle/security verification and complete end-to-end hardening still needed. |
+
+Whole-module `COMPLETE_VERIFIED`: **0/16 (0%)** under this inventory; 15 PARTIAL and 1 NOT_IMPLEMENTED. This is a strict equal-module completion count, not a percentage of lines implemented or externally validated. No claim of 100% software or trading readiness. Physical device/chart/OCR and authorized broker/market data validation are external blockers, not substitutes for the explicitly listed software work.
 
 Historical entries below describe earlier policy/CI snapshots and are not current OTC research rules.
 

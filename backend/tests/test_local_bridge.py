@@ -261,10 +261,32 @@ class TlsIntegrationTests(unittest.TestCase):
         result = json.loads(raw)['research']
         self.assertEqual(result['engine_id'], 'OTC_RESEARCH')
         self.assertEqual(result['classification_status'], 'OTC_UNVERIFIED')
+        self.assertEqual(result['candle_walk_forward']['status'], 'INSUFFICIENT_SAMPLE')
+        self.assertEqual(len(result['input_utf8_sha256']), 64)
         self.assertEqual(result['signal'], 'BLOCK')
         self.assertEqual(self.server.state.status()['signal'], 'WAIT')
         data['market_type'] = 'UNKNOWN'
         self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 400)
+
+    def test_walk_forward_research_over_https_cannot_change_live_wait(self):
+        from datetime import datetime, timedelta, timezone
+        origin = f'https://127.0.0.1:{self.server.server_port}'
+        _, result, _ = self.login()
+        headers = {'Origin': origin, 'Content-Type': 'application/json', 'Cookie': result['Set-Cookie'].split(';', 1)[0]}
+        start = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        rows = ['datetime,open,high,low,close']
+        rows += [f'{(start + timedelta(minutes=i)).isoformat()},1,1.5,.5,{".8" if i % 2 else "1.2"}' for i in range(45)]
+        data = {'csv': '\n'.join(rows), 'asset':'EUR/USD', 'market_type':'OTC', 'period_seconds':60}
+        code, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(data), headers)
+        self.assertEqual(code, 200)
+        research = json.loads(raw)['research']
+        self.assertEqual(research['signal'], 'BLOCK')
+        experiment = research['candle_walk_forward']
+        self.assertEqual(experiment['status'], 'EXPERIMENTAL_UNVERIFIED')
+        self.assertEqual(experiment['folds'][0]['test_hypothetical']['correct'], 10)
+        self.assertEqual(self.server.state.status()['signal'], 'WAIT')
+        self.assertEqual(research['source_status'], 'UNVERIFIED_IMPORT')
+        self.assertEqual(research['calibration_status'], 'NOT_CALIBRATED')
 
     def test_optional_history_requires_auth_and_contains_only_unverified_observations(self):
         from backend.detection_history import DetectionHistory

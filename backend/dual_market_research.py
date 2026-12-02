@@ -4,7 +4,9 @@ Market identity, dataset provenance and broker compatibility are user claims.
 No history, calibration or statistics are shared between invocations/markets.
 """
 from decimal import Decimal, localcontext
+import hashlib
 import statistics
+import datetime as dt
 
 if __package__:
     from .candle_intelligence import _analyze_csv, VERSION
@@ -79,6 +81,84 @@ def research_walk_forward(cycles, train_size=30, test_size=10):
             'note': 'Input-order partitions of unverified research only; no fitting, actual signals, outcome accuracy or profitability.'}
 
 
+def candle_walk_forward(cycles, period, train_size=30, test_size=10, min_training=10):
+    """Historical experiment only. Fit one of two fixed rules using completed past bars.
+
+    At the *previous* close the rule predicts the next bar's open-to-close sign.
+    Test outcomes are inspected only after prediction. An exact next-open fill is
+    an optimistic convention, not a realizable execution or a trading signal.
+    Every fold fits independently to its prefix; imports stay unverified/BLOCK.
+    """
+    if (not isinstance(cycles, list) or len(cycles) > 2000 or type(period) is not int or period < 1 or
+        any(type(x) is not int or x < 1 for x in (train_size, test_size, min_training))):
+        raise ValueError('invalid walk-forward input')
+    allowed = ('ANALYZED', 'MISSED', 'INCOMPLETE', 'INVALID')
+    if any(not isinstance(c, dict) or c.get('cycle') not in allowed or c.get('decision') != 'BLOCK' for c in cycles):
+        raise ValueError('unexpected replay cycle')
+
+    def pair(i):
+        if i == 0 or cycles[i - 1]['cycle'] != 'ANALYZED' or cycles[i]['cycle'] != 'ANALYZED':
+            return None, 'unavailable_pair'
+        previous, current = cycles[i - 1], cycles[i]
+        try:
+            a = dt.datetime.fromisoformat(previous['timestamp'])
+            b = dt.datetime.fromisoformat(current['timestamp'])
+            if a.tzinfo is None or b.tzinfo is None or (b - a).total_seconds() != period:
+                return None, 'noncontiguous_pair'
+            prior = previous['microstructure']['direction']
+            realized = current['microstructure']['direction']
+            if prior not in ('BULLISH', 'BEARISH', 'NEUTRAL') or realized not in ('BULLISH', 'BEARISH', 'NEUTRAL'):
+                raise ValueError('invalid direction')
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise ValueError('malformed analyzed cycle') from exc
+        if prior == 'NEUTRAL':
+            return None, 'neutral_prior'
+        return (prior, realized), None
+
+    def counts():
+        return {'eligible': 0, 'correct': 0, 'incorrect': 0, 'draw': 0,
+                'unavailable_pair': 0, 'noncontiguous_pair': 0, 'neutral_prior': 0, 'no_model': 0}
+
+    folds = []
+    for start in range(train_size, len(cycles), test_size):
+        end = min(start + test_size, len(cycles))
+        train = counts()
+        # No test candle, including its open, participates in model selection.
+        for i in range(start):
+            item, exclusion = pair(i)
+            if exclusion:
+                train[exclusion] += 1
+            elif item[1] == 'NEUTRAL':
+                train['eligible'] += 1; train['draw'] += 1
+            else:
+                train['eligible'] += 1
+                train['correct' if item[0] == item[1] else 'incorrect'] += 1
+        decided = train['correct'] + train['incorrect']
+        model = ('SAME' if train['correct'] > train['incorrect'] else 'INVERSE') if decided >= min_training and train['correct'] != train['incorrect'] else None
+        test = counts()
+        for i in range(start, end):
+            item, exclusion = pair(i)
+            if exclusion:
+                test[exclusion] += 1
+            elif model is None:
+                test['no_model'] += 1
+            else:
+                test['eligible'] += 1
+                if item[1] == 'NEUTRAL':
+                    test['draw'] += 1
+                else:
+                    same = item[0] == item[1]
+                    test['correct' if same == (model == 'SAME') else 'incorrect'] += 1
+        folds.append({'train_record_indices': [0, start - 1], 'test_record_indices': [start, end - 1],
+                      'model': model or 'INSUFFICIENT_OR_TIED_TRAINING',
+                      'training_same_rule': train, 'test_hypothetical': test,
+                      'test_window_complete': end - start == test_size})
+    return {'status': 'EXPERIMENTAL_UNVERIFIED' if folds else 'INSUFFICIENT_SAMPLE',
+            'folds': folds, 'minimum_training_decided_pairs': min_training,
+            'method': 'Choose SAME or INVERSE prior-candle direction on training prefix; test next candle open-to-close after prior close.',
+            'limitations': 'Unverified imported bars and market claims; hypothetical outcomes only. Next-open fill assumes zero latency, spread, fees, slippage and payout. No broker, trade, live signal, accuracy guarantee or profitability claim.'}
+
+
 def analyze_research_csv(csv_text, asset, market_type, period, as_of=None):
     if market_type == 'NORMAL':
         engine = RealMarketResearch()
@@ -109,5 +189,7 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None):
                        'calibration_status': 'NOT_CALIBRATED', 'direction_candidate': None,
                        'research_only': True, 'signal': 'BLOCK', 'source_status': 'UNVERIFIED_IMPORT',
                        'walk_forward_research': research_walk_forward(report['cycles']),
-                       'limitations': 'User-supplied market/source claims are unverified; isolated import, no real/OTC equivalence, outcomes, live signals or profitability evidence.'})
+                       'candle_walk_forward': candle_walk_forward(report['cycles'], period),
+                       'input_utf8_sha256': hashlib.sha256(csv_text.encode('utf-8')).hexdigest(),
+                       'limitations': 'User-supplied market/source claims are unverified; isolated import, no real/OTC equivalence, verified outcomes, live signals or profitability evidence.'})
         return report
