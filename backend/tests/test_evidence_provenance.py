@@ -3,7 +3,7 @@ import datetime as dt
 import threading
 import unittest
 from backend.critical_gates import DUAL_GATE_IDS
-from backend.evidence_provenance import LiveEvidenceLedger, PROVENANCE_LEVELS
+from backend.evidence_provenance import LiveEvidenceLedger, PROVENANCE_LEVELS, validate_live_provenance
 from backend.local_bridge import State
 
 
@@ -46,6 +46,32 @@ class ProvenanceTests(unittest.TestCase):
         found[0]['provenance']['status'] = 'VERIFIED'
         again = ledger.evaluate(now=100, generation=1, revision=1)
         self.assertTrue(all(g['provenance'] is None or g['provenance']['status'] == 'CLIENT_CLAIM' for g in again['gates']))
+
+    def test_all_gate_provenance_paths_reject_forgery_mismatch_and_expiry(self):
+        ledger = LiveEvidenceLedger(15); record(ledger)
+        report = ledger.evaluate(now=100, generation=1, revision=1)
+        p = next(g['provenance'] for g in report['gates'] if g['provenance'])
+        context = dict(now=100, asset='EUR/USD', market_type='NORMAL', generation=1, revision=1)
+        for gate_id in DUAL_GATE_IDS:
+            with self.subTest(gate=gate_id):
+                validation = validate_live_provenance(gate_id, p, **context)
+                self.assertIn(validation, ('CLIENT_CLAIM_NOT_VERIFIED', 'FRAME_UNAVAILABLE', 'TIMEFRAME_UNAVAILABLE'))
+                self.assertEqual(validate_live_provenance(gate_id, {**p, 'status':'VERIFIED'}, **context), 'UNSUPPORTED_OR_FORGED_SOURCE')
+                self.assertEqual(validate_live_provenance(gate_id, {**p, 'status':'SOURCE_AUTHENTICATED'}, **context), 'UNSUPPORTED_OR_FORGED_SOURCE')
+                self.assertEqual(validate_live_provenance(gate_id, {**p, 'integrity':'AUTHENTICATED'}, **context), 'UNSUPPORTED_OR_FORGED_SOURCE')
+                self.assertEqual(validate_live_provenance(gate_id, {**p, 'frame_id':1}, **context), 'UNSUPPORTED_HEADER_CONTEXT')
+                self.assertEqual(validate_live_provenance(gate_id, {**p, 'timeframe_seconds':60}, **context), 'UNSUPPORTED_HEADER_CONTEXT')
+                self.assertEqual(validate_live_provenance(gate_id, p, **{**context, 'revision':2}), 'REVISION_MISMATCH')
+                self.assertEqual(validate_live_provenance(gate_id, p, **{**context, 'generation':2}), 'REVISION_MISMATCH')
+                self.assertEqual(validate_live_provenance(gate_id, p, **{**context, 'market_type':'OTC'}), 'MARKET_MISMATCH_OR_UNKNOWN')
+                self.assertEqual(validate_live_provenance(gate_id, p, **{**context, 'asset':'GBP/USD'}), 'MARKET_MISMATCH_OR_UNKNOWN')
+                self.assertEqual(validate_live_provenance(gate_id, p, **{**context, 'now':116}), 'STALE_OR_INVALID_ACQUISITION')
+                self.assertEqual(validate_live_provenance(gate_id, p, **{**context, 'now':99}), 'STALE_OR_INVALID_ACQUISITION')
+                self.assertEqual(validate_live_provenance(gate_id, {**p, 'acquired_at':float('nan')}, **context), 'STALE_OR_INVALID_ACQUISITION')
+                self.assertEqual(validate_live_provenance(gate_id, {**p, 'extra':'verified'}, **context), 'MALFORMED_PROVENANCE')
+                self.assertEqual(validate_live_provenance(gate_id, None, **context), 'EVIDENCE_UNAVAILABLE')
+        with self.assertRaises(ValueError): validate_live_provenance('NOT_A_GATE', p, **context)
+        self.assertTrue(all(g['status'] == 'UNKNOWN' and g['provenance_validation'] != 'PASS' for g in report['gates']))
 
     def test_replay_expiry_revision_and_clock_are_fail_closed(self):
         ledger = LiveEvidenceLedger(15); record(ledger)

@@ -11,10 +11,66 @@ import threading
 
 if __package__:
     from .gate_evaluation import Evidence, evaluate_gates
+    from .critical_gates import DUAL_GATE_IDS
 else:
     from gate_evaluation import Evidence, evaluate_gates
+    from critical_gates import DUAL_GATE_IDS
 
 PROVENANCE_LEVELS = frozenset(('CLIENT_CLAIM', 'SCREEN_ESTIMATED', 'LOCALLY_OBSERVED', 'SOURCE_AUTHENTICATED', 'VERIFIED'))
+
+
+# Context prerequisites, not trust grants: no live VERIFIED issuer exists.
+# Header identity/classification do not require a candle frame; all other
+# condition inputs need a timeframe, and frame-dependent checks need a frame.
+HEADER_GATES = frozenset(('TARGET_APP_CHART', 'PAIR_VERIFIED', 'MARKET_CLASSIFICATION', 'SOURCE_QUALITY'))
+FRAME_GATES = frozenset(('SCREEN_CURRENT', 'EXTRACTION_QUALITY', 'CANDLE_INTEGRITY', 'SOURCE_SCREEN_CONFLICT',
+                         'FINAL_RESCAN', 'FINAL_PRICE_CANDLE_REVALIDATION', 'MODEL_ANALYSIS_REVISION'))
+PROVENANCE_FIELDS = frozenset(('source_identity', 'source_type', 'status', 'verification_method', 'acquired_at',
+                               'claimed_observed_at', 'expires_at', 'asset_claim', 'market_type_claim',
+                               'timeframe_seconds', 'frame_id', 'generation', 'revision', 'integrity', 'validation'))
+
+
+def validate_live_provenance(gate_id, provenance, *, now, asset, market_type, generation, revision):
+    """Validate the *available* header provenance against a gate's context.
+
+    This intentionally has no API for issuing SOURCE_AUTHENTICATED or VERIFIED
+    records. A client-supplied label cannot become proof; more trusted producers
+    and gate-specific corroboration must be implemented independently. Every
+    result is a blocking reason, never a PASS or authorization.
+    """
+    if gate_id not in DUAL_GATE_IDS:
+        raise ValueError('unknown gate')
+    if provenance is None:
+        return 'EVIDENCE_UNAVAILABLE'
+    if not isinstance(provenance, dict) or set(provenance) != PROVENANCE_FIELDS:
+        return 'MALFORMED_PROVENANCE'
+    p = provenance
+    if (p['status'] != 'CLIENT_CLAIM' or p['source_identity'] != 'LOCAL_CLIENT_UNVERIFIED' or
+        p['source_type'] != 'ACCESSIBILITY_HEADER_CLAIM' or
+        p['verification_method'] != 'SCHEMA_ONLY_NO_SOURCE_VERIFICATION' or
+        p['integrity'] != 'NOT_AUTHENTICATED' or p['validation'] != 'SCHEMA_CHECKED_UNVERIFIED'):
+        return 'UNSUPPORTED_OR_FORGED_SOURCE'
+    if (any(type(p[k]) not in (int, float) or not math.isfinite(p[k]) for k in ('claimed_observed_at','acquired_at','expires_at')) or
+        type(now) not in (int, float) or not math.isfinite(now) or
+        not p['claimed_observed_at'] <= p['acquired_at'] <= now <= p['expires_at'] or
+        p['expires_at'] - p['acquired_at'] > 300):
+        return 'STALE_OR_INVALID_ACQUISITION'
+    if (type(generation) is not int or type(revision) is not int or type(p['generation']) is not int or
+        type(p['revision']) is not int or p['generation'] != generation or p['revision'] != revision or
+        generation < 0 or revision < 1):
+        return 'REVISION_MISMATCH'
+    if (not isinstance(asset, str) or re.fullmatch(r'[A-Z]{3}/[A-Z]{3,4}', asset) is None or
+        market_type not in ('NORMAL', 'OTC') or p['asset_claim'] != asset or p['market_type_claim'] != market_type):
+        return 'MARKET_MISMATCH_OR_UNKNOWN'
+    # Header observations do not carry frame IDs or timeframes. Do not accept
+    # such fields as if accessibility had acquired or verified them.
+    if p['timeframe_seconds'] is not None or p['frame_id'] is not None:
+        return 'UNSUPPORTED_HEADER_CONTEXT'
+    if gate_id in FRAME_GATES:
+        return 'FRAME_UNAVAILABLE'
+    if gate_id not in HEADER_GATES:
+        return 'TIMEFRAME_UNAVAILABLE'
+    return 'CLIENT_CLAIM_NOT_VERIFIED'
 
 
 @dataclass(frozen=True)
@@ -98,9 +154,21 @@ class LiveEvidenceLedger:
                     'frame_id': None, 'generation': claim.generation, 'revision': claim.revision,
                     'integrity': 'NOT_AUTHENTICATED', 'validation': claim.validation,
                 }
+            # Only our header issuer can populate evidence, and its context must
+            # match the active immutable claim. The validator never grants trust.
+            if provenance is not None:
+                for gate_id in list(evidence):
+                    result = validate_live_provenance(gate_id, provenance, now=now, asset=claim.asset,
+                                                      market_type=claim.market_type, generation=generation, revision=revision)
+                    if result != 'CLIENT_CLAIM_NOT_VERIFIED':
+                        del evidence[gate_id]
             report = evaluate_gates(evidence, now, {'max_evidence_age_seconds': self.ttl})
             for gate in report['gates']:
-                gate['provenance'] = dict(provenance) if provenance is not None and gate['id'] in evidence else None
+                gate_provenance = dict(provenance) if provenance is not None and gate['id'] in evidence else None
+                gate['provenance'] = gate_provenance
+                gate['provenance_validation'] = validate_live_provenance(
+                    gate['id'], gate_provenance, now=now, asset=claim.asset if claim else '',
+                    market_type=claim.market_type if claim else 'UNKNOWN', generation=generation, revision=revision)
             report['provenance_status'] = reason
             # There is no frame, source verifier, trusted policy or final rescan.
             report['decision'] = 'WAIT'
