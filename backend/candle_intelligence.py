@@ -539,6 +539,15 @@ def _analyze_csv(csv_text, asset, market_type, period, as_of=None, *, allow_otc_
     rows = list(itertools.islice(reader, MAX_ROWS + 1))
     if not rows or len(rows) > MAX_ROWS:
         raise ValueError('CSV must contain 1 to 500 rows')
+    if account_context is not None:
+        # Check all declared identity fields before doing any personal-account
+        # calculations. A mixed import must not become a partially valid replay.
+        # Absence or falsification of these fields is not source verification.
+        identity = {'asset': asset, 'market_type': market_type,
+                    'timeframe_seconds': str(period), 'account_context': account_context}
+        for row in rows:
+            if None in row or any(key in row and row[key] != value for key, value in identity.items()):
+                raise ValueError('CSV contains conflicting or malformed account/market identity')
     records, history, swings = [], [], []
     last = None
     sequence_compromised = False

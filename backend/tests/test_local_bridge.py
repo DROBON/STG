@@ -261,12 +261,18 @@ class TlsIntegrationTests(unittest.TestCase):
             self.assertEqual(research['outcome_history_status'], 'RECORDED_HYPOTHETICAL_ONLY')
             status, response = self.call('GET', '/api/outcomes?category=HYPOTHETICAL_BACKTEST')
             self.assertEqual(status, 200); self.assertTrue(response['enabled'])
+            self.assertEqual(response['outcomes'], [])  # no context means UNKNOWN, not all accounts
+            response = self.call('GET', '/api/outcomes?category=HYPOTHETICAL_BACKTEST&account_context=DEMO')[1]
             self.assertEqual(len(response['outcomes']), 2)
             self.assertTrue(all(r['classification'] == 'HYPOTHETICAL_BACKTEST' and not r['broker_outcome'] and r['account_context'] == 'DEMO' for r in response['outcomes']))
             self.assertEqual(len(self.call('GET', '/api/outcomes?category=HYPOTHETICAL_BACKTEST&account_context=DEMO')[1]['outcomes']), 2)
             self.assertEqual(self.call('GET', '/api/outcomes?category=HYPOTHETICAL_BACKTEST&account_context=REAL')[1]['outcomes'], [])
             self.assertEqual(self.call('GET', '/api/outcomes?account_context=UNKNOWN')[1]['outcomes'], [])
             self.assertEqual(self.call('GET', '/api/outcomes?account_context=BAD')[0], 400)
+            self.assertEqual(self.call('GET', '/api/outcomes?account_context=DEMO&account_context=REAL')[0], 400)
+            mixed = {**payload, 'csv':payload['csv'].replace(',NORMAL,60', ',OTC,60', 1)}
+            self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(mixed), auth)[0], 400)
+            self.assertEqual(len(self.call('GET', '/api/outcomes?account_context=DEMO')[1]['outcomes']), 2)
             payload['account_context'] = 'REAL'
             self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)[0], 200)
             self.assertEqual(len(self.call('GET', '/api/outcomes?category=HYPOTHETICAL_BACKTEST&account_context=REAL')[1]['outcomes']), 2)

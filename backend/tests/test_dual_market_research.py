@@ -54,12 +54,11 @@ class DualResearchTests(unittest.TestCase):
         rows = dataset(5, kind='NORMAL').replace('timeframe_seconds', 'timeframe_seconds,account_context')
         lines = rows.splitlines()
         rows = '\n'.join([lines[0]] + [line + (',REAL' if i == 2 else ',DEMO') for i, line in enumerate(lines[1:])])
-        report = analyze_research_csv(rows, 'EUR/USD', 'NORMAL', 60, '2026-01-02T00:00:00Z', account_context='DEMO')
-        self.assertEqual(report['counts']['INVALID'], 1)
-        self.assertEqual(report['counts']['ANALYZED'], 4)
-        self.assertEqual(report['cycles'][2]['reason'], 'row account context mismatch')
-        self.assertEqual(report['cycles'][3]['market_research']['prior_contiguous_candles'], 0)
-        self.assertEqual(report['signal'], 'BLOCK')
+        with self.assertRaisesRegex(ValueError, 'conflicting or malformed'):
+            analyze_research_csv(rows, 'EUR/USD', 'NORMAL', 60, '2026-01-02T00:00:00Z', account_context='DEMO')
+        mixed_otc = dataset(5, kind='NORMAL').replace(',NORMAL,60', ',OTC,60', 1)
+        with self.assertRaisesRegex(ValueError, 'conflicting or malformed'):
+            analyze_research_csv(mixed_otc, 'EUR/USD', 'NORMAL', 60, '2026-01-02T00:00:00Z', account_context='DEMO')
         with self.assertRaises(ValueError):
             analyze_research_csv(dataset(), 'EUR/USD', 'OTC', 60, '2026-01-02T00:00:00Z', account_context='DEMO')
         with self.assertRaises(ValueError):

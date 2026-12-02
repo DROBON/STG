@@ -578,8 +578,10 @@ class Handler(BaseHTTPRequestHandler):
             allowed = {'VERIFIED_BROKER_OUTCOME', 'UNVERIFIED_OBSERVATION', 'HYPOTHETICAL_BACKTEST', 'UNKNOWN_OUTCOME'}
             if category is not None and category not in allowed:
                 raise ValueError('invalid category')
-            account = query.get('account_context', [None])[0]
-            if account is not None and account not in ('DEMO', 'REAL', 'UNKNOWN'):
+            # Legacy clients without an explicit context may see only legacy
+            # UNKNOWN records, never a mixture of Demo and Real accounts.
+            account = query.get('account_context', ['UNKNOWN'])[0]
+            if account not in ('DEMO', 'REAL', 'UNKNOWN'):
                 raise ValueError('invalid account context')
         except ValueError:
             self.reply(400, {'error': 'invalid outcome filter'}); return

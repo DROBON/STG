@@ -11,7 +11,8 @@ The personal dashboard/CLI now rejects OTC and requires an explicit Demo/Real **
 | Technical analysis | PARTIAL | NORMAL-claim historical replay computes bounded causal EMA 9/20/50/200, RSI, MACD, ATR, ADX, Bollinger with warmups; no verified live inputs or confirmed setup. |
 | Manual news/risk | PARTIAL | In-memory manual CSV/position and limit preview, requires explicit account and NORMAL candidate; news coverage always UNKNOWN, no real-account outcome tracking, session limits or trusted event source. |
 | Early prediction | PARTIAL | Offline-only unverified multi-group bullish/bearish hypothetical warnings with prefix-stable IDs, duplicate suppression, experimental horizon mapping and hypothetical/unknown close-to-close outcomes. Never a live warning, verified account outcome or calibrated probability; other categories, persistent forward lifecycle, production qualification and independent validation remain absent. |
-| Confirmed setup, K3, checker | PARTIAL | 28 existing gates and diagnostic ticket are WAIT-only; no trusted source, final acquisition, directional publication or real outcome issuer. |
+| Confirmed setup, K3, checker | PARTIAL | 28 existing gates and diagnostic ticket are WAIT-only; no trusted source, final acquisition, directional publication or real outcome issuer. See [per-gate audit](gate-evidence-audit.md). |
+| Local data recovery | PARTIAL | `history_backup.py` CLI creates structurally checked SQLite snapshots and restores into new private filenames without overwriting, including WAL; no coordinated multi-database backup, single-account export/merge, encryption or automatic in-place restore. Tests in `test_history_backup.py`. |
 
 ## Earlier QxBroker/dual-market upgrade (historical research, superseded product scope)
 

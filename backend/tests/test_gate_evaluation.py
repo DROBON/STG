@@ -126,6 +126,8 @@ def gate_test(gate_id):
         self.assertEqual(passed['source_candle_ref'], 'c1')
         self.assertEqual(result(gate_id, {**positive, **change})['status'], 'FAIL')
         self.assertEqual(result(gate_id, positive, 'UNVERIFIED')['status'], 'UNKNOWN')
+        self.assertEqual(result(gate_id, positive, at=984)['status'], 'UNKNOWN')
+        self.assertEqual(result(gate_id, {})['status'], 'UNKNOWN')
         self.assertEqual(result(gate_id)['status'], 'UNKNOWN')
     return test
 

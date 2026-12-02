@@ -54,6 +54,11 @@ const vm = require('node:vm');
   assert.equal(outList.children.length, 1); assert.match(outList.children[0].textContent, /HYPOTHETICAL only/);
   account.value = 'REAL'; accountChange.change(); await tick();
   assert.equal(outList.children.length, 0); // UNKNOWN records cannot appear as REAL.
+  hypothetical.account_context = 'REAL'; accountChange.change(); await tick();
+  assert.equal(outList.children.length, 0); // OTC cannot appear in a claimed REAL context even if forged.
+  hypothetical.market_type_claim = 'NORMAL'; accountChange.change(); await tick();
+  assert.equal(outList.children.length, 1);
+  hypothetical.account_context = 'UNKNOWN'; hypothetical.market_type_claim = 'OTC';
   account.value = 'UNKNOWN'; accountChange.change(); await tick();
   category = filter.value = 'VERIFIED_BROKER_OUTCOME'; change.change(); await tick();
   assert.equal(outList.children.length, 0); assert.match(outStatus.textContent, /No records/);

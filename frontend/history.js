@@ -76,7 +76,7 @@
           if (category !== 'HYPOTHETICAL_BACKTEST' || item.account_context !== account || item.classification !== category || item.broker_outcome !== false ||
               item.source_identity !== 'USER_CSV_UNVERIFIED' || item.verification !== 'NOT_AUTHENTICATED' ||
               !Number.isFinite(item.recorded_at) || !/^[A-Z]{3}\/[A-Z]{3,4}$/.test(item.asset_claim) ||
-              !['NORMAL', 'OTC'].includes(item.market_type_claim) ||
+              !(account === 'UNKNOWN' ? ['NORMAL', 'OTC'].includes(item.market_type_claim) : item.market_type_claim === 'NORMAL') ||
               !['correct','incorrect','draw','period_seconds','fold_index'].every(k => Number.isInteger(item[k]) && item[k] >= 0)) continue;
           const date = new Date(item.recorded_at * 1000);
           if (!Number.isFinite(date.getTime())) continue;
