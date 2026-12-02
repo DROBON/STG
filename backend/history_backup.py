@@ -17,19 +17,20 @@ import tempfile
 import time
 
 if __package__:
-    from .detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory, EarlyResearchHistory
+    from .detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory, EarlyResearchHistory, ScreenDiagnosticHistory
     from .multi_timeframe_history import MultiTimeframeHistory
     from .pattern_history import PatternHistory
     from .zone_history import ZoneHistory
 else:
-    from detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory, EarlyResearchHistory
+    from detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory, EarlyResearchHistory, ScreenDiagnosticHistory
     from multi_timeframe_history import MultiTimeframeHistory
     from pattern_history import PatternHistory
     from zone_history import ZoneHistory
 
 KINDS = {'detections': (DetectionHistory, 1), 'wait': (WaitDecisionHistory, 1),
          'research': (ResearchOutcomeHistory, 2), 'early': (EarlyResearchHistory, 2),
-         'mtf': (MultiTimeframeHistory, 1), 'patterns': (PatternHistory, 1), 'zones': (ZoneHistory, 1)}
+         'mtf': (MultiTimeframeHistory, 1), 'patterns': (PatternHistory, 1), 'zones': (ZoneHistory, 1),
+         'screen-diagnostics': (ScreenDiagnosticHistory, 1)}
 MAX_BYTES = 64 * 1024 * 1024
 
 

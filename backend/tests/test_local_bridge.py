@@ -783,6 +783,35 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(research['source_status'], 'UNVERIFIED_IMPORT')
         self.assertEqual(research['calibration_status'], 'NOT_CALIBRATED')
 
+    def test_opt_in_screen_diagnostics_https_account_boundary(self):
+        from backend.detection_history import ScreenDiagnosticHistory
+        with self.server.session_lock: self.server.login_attempts.clear()
+        self.assertEqual(self.raw_call('GET', '/api/dashboard/screen-history')[0], 401)
+        self.assertEqual(self.call('GET', '/api/screen-history', token='bad')[0], 401)
+        history = ScreenDiagnosticHistory(self.config / 'screen-test.sqlite3')
+        previous = self.server.state; self.server.state = State(screen_history=history)
+        try:
+            code, initial = self.call('POST', '/api/detection/event', event()); self.assertEqual(code, 200)
+            s = initial['status']; code, started = self.call('POST', '/api/screen/start',
+                {'instance':s['observation_instance'], 'revision':s['observation_revision']}); self.assertEqual(code, 200)
+            time.sleep(0.01)
+            body = {'lease':started['lease'], 'frame_id':2, 'observed_at_ms':int(time.time()*1000),
+                    'geometry_status':'PARTIAL', 'candidates':2, 'ocr_status':'NOT_SAMPLED',
+                    'geometry_association':{'frame_id':2, 'segment_id':'12345678-1234-4abc-8def-123456789abc',
+                                            'capture_generation':1, 'elapsed_ms':2000, 'samples':2}}
+            self.assertEqual(self.call('POST', '/api/screen/frame', body)[0], 200)
+            _, headers, _ = self.login(); cookie = headers['Set-Cookie'].split(';',1)[0]
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/screen-history', headers={'Cookie':cookie, 'Origin':'https://evil.example'})[0], 403)
+            code, _, raw = self.raw_call('GET', '/api/dashboard/screen-history', headers={'Cookie':cookie})
+            data = json.loads(raw); self.assertEqual(code, 200)
+            self.assertEqual(data['account_context'], 'UNKNOWN'); self.assertEqual(len(data['events']), 1)
+            self.assertEqual(data['events'][0]['classification'], 'UNVERIFIED_DIAGNOSTIC')
+            self.assertNotIn(b'12345678', raw); self.assertNotIn(b'CALL', raw)
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/screen-history?account_context=REAL', headers={'Cookie':cookie})[0], 400)
+            self.assertEqual(self.call('GET', '/api/screen-history')[0], 200)
+        finally:
+            self.server.state = previous
+
     def test_opt_in_wait_history_is_separate_private_and_authenticated(self):
         from backend.detection_history import WaitDecisionHistory
         self.assertEqual(self.raw_call('GET', '/api/dashboard/wait-history')[0], 401)

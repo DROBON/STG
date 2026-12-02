@@ -89,6 +89,8 @@ class ScreenCandleTracker:
         # Separate metadata-only geometry stream; never shares OHLC watermarks
         # with the one-frame estimate path or represents a candle identity.
         self.geometry = None
+        self.visual_slots = []
+        self.geometry_observations = []
         self.geometry_last_id = 0
         self.geometry_last_time = None
         self.epoch = 0
@@ -189,6 +191,24 @@ class ScreenCandleTracker:
         """Retire association while preserving its frame watermark."""
         with self._lock:
             self.geometry = None
+            self.visual_slots = []
+            self.geometry_observations = []
+
+    def candidate_series(self):
+        """Bounded snapshot of unverified visual slots, not ordered market candles."""
+        with self._lock:
+            if self.geometry is None or not self.visual_slots:
+                return {'status':'UNKNOWN', 'reason':'NO_CURRENT_GEOMETRY_ASSOCIATION', 'decision':'BLOCK'}
+            return {'status':'UNANCHORED', 'classification':'VISUAL_SLOT_CLAIMS',
+                    'frame_id':self.geometry['frame_id'], 'segment_id':self.geometry['segment_id'],
+                    'capture_generation':self.geometry['capture_generation'],
+                    'candidate_count':len(self.visual_slots), 'observation_count':self.geometry['delivered_samples'],
+                    'observations':list(self.geometry_observations),
+                    'candidates':[{'ref':ref, 'visual_index':index, 'identity':'UNKNOWN',
+                                   'timestamp':'UNKNOWN', 'closure':'UNKNOWN', 'eligibility':'BLOCK'}
+                                  for index, ref in list(enumerate(self.visual_slots))[-8:]],
+                    'candidates_truncated':len(self.visual_slots) > 8,
+                    'ordering':'VISUAL_ONLY_UNVERIFIED', 'decision':'BLOCK'}
 
     def observe_geometry(self, frame, now):
         """Associate consecutive delivered geometry *claims*, never candle identities.
@@ -201,6 +221,8 @@ class ScreenCandleTracker:
                 'capture_generation', 'elapsed_ms', 'samples', 'candidates', 'chart_session'}
         def invalid(reason):
             self.geometry = None
+            self.visual_slots = []
+            self.geometry_observations = []
             return {'status':'INVALID', 'reason':reason}
         with self._lock:
             try:
@@ -244,6 +266,13 @@ class ScreenCandleTracker:
                         reason = 'DELIVERY_GAP'
                     else:
                         count, reason = min(previous['delivered_samples'] + 1, 1000000), 'CONSECUTIVE_CLIENT_CLAIMS'
+                if reason != 'CONSECUTIVE_CLIENT_CLAIMS':
+                    # A slot reference is an ephemeral visual association, not a
+                    # candle ID. Never reuse it after a gap or context change.
+                    self.visual_slots = [secrets.token_hex(16) for _ in range(frame['candidates'])]
+                    self.geometry_observations = []
+                self.geometry_observations.append({'frame_id':frame_id, 'observed_at':frame['observed_at']})
+                self.geometry_observations = self.geometry_observations[-16:]
                 self.geometry = {**frame, 'delivered_samples':count}
                 return {'status':'UNANCHORED', 'reason':reason, 'frame_id':frame_id,
                         'segment_id':segment, 'capture_generation':frame['capture_generation'],

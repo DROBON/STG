@@ -34,6 +34,8 @@
       <label for="risk-calendar">Optional manual calendar CSV: timestamp,currency,impact,title (timezone required)</label><textarea id="risk-calendar" maxlength="32768" rows="4"></textarea><button class="primary" type="submit">Preview locally</button>
     </form><p id="risk-status" role="status">No risk preview. Live signal remains WAIT.</p><ul id="risk-result"></ul>
   </section>
+  <section class="section-heading"><div><p class="eyebrow">OPTIONAL LOCAL RECORDS</p><h2>Screen diagnostic history</h2></div></section>
+  <section class="card history"><p class="muted">Only explicitly enabled, unverified diagnostic transitions are stored locally in plaintext. Account context is always UNKNOWN; no prices, candles, images or candidate IDs are stored. Not signals or market history.</p><p id="screen-history-status" role="status">Loading screen diagnostics…</p><ul id="screen-history-list"></ul></section>
   <section class="section-heading"><div><p class="eyebrow">OPTIONAL LOCAL RECORDS</p><h2>Detection history</h2></div></section>
   <section class="card history"><p class="muted">Historical accessibility observations are unverified; account context is unknown. They are not signals or trades.</p><p id="history-status" role="status">Loading history…</p><ul id="history-list"></ul></section>
   <section class="section-heading"><div><p class="eyebrow">OPTIONAL OFFLINE RECORDS</p><h2>Historical hypotheses</h2></div></section>

@@ -72,6 +72,79 @@ class DetectionHistory:
                 for stamp, asset, kind in rows]
 
 
+class ScreenDiagnosticHistory:
+    """Opt-in UNKNOWN-account diagnostic transitions only, not candle history.
+
+    No prices, candidate references, segment IDs, OCR, images or signals. A
+    transaction suppresses repeated adjacent states, including after restart.
+    """
+    REASONS = {
+        'UNANCHORED': frozenset(('FIRST_DELIVERED_FRAME','CONSECUTIVE_CLIENT_CLAIMS','DELIVERY_GAP','SEGMENT_OR_CONTEXT_CHANGED')),
+        'UNKNOWN': frozenset(('NO_ASSOCIATION_CLAIM','INVALID_GEOMETRY')),
+        'UNAVAILABLE': frozenset(('NO_OBSERVATION','AWAITING_FRAME','MARKET_REVISION_CHANGED','INVALID_CLAIM',
+                                  'STALE_OR_REPLAYED_FRAME','CHART_CONTEXT_CHANGED','INVALID_ASSOCIATION',
+                                  'INVALID_ESTIMATE','STOPPED_OR_RETIRED','LEASE_STALE_OR_REVOKED','FRAME_STALE')),
+    }
+
+    def __init__(self, path):
+        self.path = _private_file(path)
+        self.lock = threading.Lock()
+        with closing(self._connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version == 0:
+                if db.execute("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall():
+                    raise ValueError('unrecognized diagnostic database')
+                db.execute('CREATE TABLE screen_events (id INTEGER PRIMARY KEY, at REAL NOT NULL, asset TEXT NOT NULL, '
+                           'market_type TEXT NOT NULL, account_context TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL)')
+                db.execute('PRAGMA user_version=1')
+            elif version != 1:
+                raise ValueError('unsupported diagnostic database version')
+            objects = db.execute("SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+            cols = db.execute('PRAGMA table_info(screen_events)').fetchall()
+            expected = [('id','INTEGER',0,1), ('at','REAL',1,0), ('asset','TEXT',1,0),
+                        ('market_type','TEXT',1,0), ('account_context','TEXT',1,0), ('state','TEXT',1,0), ('reason','TEXT',1,0)]
+            if objects != [('table','screen_events')] or [(r[1],r[2],r[3],r[5]) for r in cols] != expected:
+                raise ValueError('unexpected diagnostic database schema')
+
+    def _connect(self):
+        return sqlite3.connect(self.path, timeout=2)
+
+    def record(self, at, asset, market_type, state, reason):
+        if (type(at) not in (int, float) or not math.isfinite(at) or at <= 0 or
+            not isinstance(asset, str) or re.fullmatch(r'[A-Z]{3}/[A-Z]{3,4}', asset) is None or
+            market_type != 'NORMAL' or not isinstance(state, str) or state not in self.REASONS or
+            not isinstance(reason, str) or reason not in self.REASONS[state]):
+            raise ValueError('invalid screen diagnostic')
+        with self.lock, closing(self._connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            last = db.execute('SELECT at,asset,market_type,account_context,state,reason FROM screen_events ORDER BY id DESC LIMIT 1').fetchone()
+            if last and at < last[0]:
+                raise ValueError('out-of-order screen diagnostic')
+            if last and last[1:] == (asset, market_type, 'UNKNOWN', state, reason):
+                return False
+            db.execute('INSERT INTO screen_events(at,asset,market_type,account_context,state,reason) VALUES (?,?,?,?,?,?)',
+                       (at, asset, market_type, 'UNKNOWN', state, reason))
+            db.execute('DELETE FROM screen_events WHERE at < ?', (at - MAX_AGE,))
+            db.execute('DELETE FROM screen_events WHERE id NOT IN (SELECT id FROM screen_events ORDER BY id DESC LIMIT ?)', (MAX_RECORDS,))
+            return True
+
+    def recent(self, limit=30):
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError('invalid history limit')
+        with self.lock, closing(self._connect()) as db:
+            rows = db.execute('SELECT at,asset,market_type,account_context,state,reason FROM screen_events '
+                              'WHERE at >= ? ORDER BY id DESC LIMIT ?', (time.time() - MAX_AGE, limit)).fetchall()
+        for at, asset, market, account, state, reason in rows:
+            if (type(at) not in (int, float) or not math.isfinite(at) or at <= 0 or
+                not isinstance(asset, str) or re.fullmatch(r'[A-Z]{3}/[A-Z]{3,4}', asset) is None or
+                market != 'NORMAL' or account != 'UNKNOWN' or not isinstance(state, str) or state not in self.REASONS or
+                not isinstance(reason, str) or reason not in self.REASONS[state]):
+                raise ValueError('invalid stored screen diagnostic')
+        return [dict(zip(('at','asset_claim','market_type_claim','account_context','state','reason'), row),
+                     classification='UNVERIFIED_DIAGNOSTIC', decision='BLOCK') for row in rows]
+
+
 class WaitDecisionHistory:
     """Separate opt-in private database for WAIT lifecycle transitions only.
 

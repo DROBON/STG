@@ -82,7 +82,9 @@
       const validScreen = waitOnly && recognized && detection.market_type === 'NORMAL' && screen && screen.classification === 'CLIENT_CLAIM' && screen.decision === 'WAIT' &&
         screenStates.includes(screen.geometry_status) && Number.isSafeInteger(screen.frame_id) && screen.frame_id > 0 &&
         Number.isSafeInteger(screen.candidates) && screen.candidates >= 0 && screen.candidates <= 128 &&
-        ((screen.geometry_status === 'PARTIAL') === (screen.candidates > 0));
+        ((screen.geometry_status === 'PARTIAL') === (screen.candidates > 0)) &&
+        (screen.observed_at === undefined || (Number.isFinite(screen.observed_at) && Number.isFinite(screen.expires_at) &&
+          Date.now() / 1000 >= screen.observed_at && Date.now() / 1000 <= screen.expires_at && Date.now() / 1000 - screen.observed_at <= 6));
       el('screen-status').textContent = validScreen ? `${screen.geometry_status.replace(/_/g, ' ')} · UNVERIFIED` : 'UNAVAILABLE';
       // Status reads contain metadata only: never infer candle/scale/closure or
       // show a prior single-frame result as current research. No server field
@@ -110,6 +112,16 @@
         eligibility.pattern_lifecycle?.status === 'BLOCK' && eligibility.zones?.status === 'BLOCK' &&
         eligibility.multi_timeframe?.status === 'BLOCK' && eligibility.multi_timeframe?.reason === 'NO_INDEPENDENT_TIMEFRAME_METADATA' &&
         eligibility.history?.status === 'BLOCK' && eligibility.history?.reason === 'UNVERIFIED_SCREEN_OBSERVATION';
+      const series = validScreen && screen.candidate_series;
+      const evidence = blocked && eligibility.candidate_validation;
+      const validSeries = validGeometry && series && series.status === 'UNANCHORED' && series.classification === 'VISUAL_SLOT_CLAIMS' &&
+        series.frame_id === screen.frame_id && series.segment_id === geometry.segment_id && series.decision === 'BLOCK' &&
+        series.ordering === 'VISUAL_ONLY_UNVERIFIED' && series.candidate_count === screen.candidates &&
+        series.observation_count === geometry.delivered_samples && Array.isArray(series.candidates) &&
+        series.candidates.length === Math.min(series.candidate_count, 8) &&
+        series.candidates.every(c => c && c.identity === 'UNKNOWN' && c.timestamp === 'UNKNOWN' && c.closure === 'UNKNOWN' && c.eligibility === 'BLOCK') &&
+        evidence && evidence.status === 'BLOCK' && evidence.reason === 'INDEPENDENT_CANDLE_EVIDENCE_UNAVAILABLE' &&
+        evidence.identity === 'UNKNOWN' && evidence.candle_time === 'UNKNOWN' && evidence.timeframe === 'UNKNOWN' && evidence.closure === 'UNKNOWN';
       const unavailableReasons = {NO_OBSERVATION:'no observation', AWAITING_FRAME:'awaiting frame',
         MARKET_REVISION_CHANGED:'market observation changed', INVALID_CLAIM:'invalid frame claim',
         STALE_OR_REPLAYED_FRAME:'stale or replayed frame', CHART_CONTEXT_CHANGED:'chart context changed',
@@ -121,8 +133,11 @@
       el('screen-pipeline').textContent = validScreen
         ? `Frame ${screen.frame_id} · ${scopedClaim ? 'chart/timeframe claim unverified' : 'chart/timeframe UNKNOWN'} · candle/scale/closure UNKNOWN · live history BLOCKED` +
           (validGeometry ? ` · geometry: ${geometryReasons[geometry.reason]} (${geometry.delivered_samples} delivered)` : ' · geometry continuity UNKNOWN') +
+          (validSeries ? ` · ${series.candidate_count} visual-slot claims, ${series.observation_count} observations; market chronology UNKNOWN · candle time/closure UNKNOWN · scale/OHLC unverified · feed freshness UNKNOWN` : ' · candidate series UNKNOWN') +
           (blocked ? ' · indicators/zones BLOCK: no validated closed series · MTF BLOCK: timeframe not independently established' : ' · research eligibility UNKNOWN')
-        : 'No current observation · WAIT' + (unavailable ? ` · ${unavailable}` : '');
+        : 'No current observation · WAIT' + (unavailable ? ` · ${unavailable}` :
+          (waitOnly && recognized && detection.market_type === 'NORMAL' && screen && screen.classification === 'CLIENT_CLAIM' &&
+            Number.isFinite(screen.expires_at) && Date.now() / 1000 > screen.expires_at ? ' · frame stale' : ''));
       el('pair').textContent = recognized ? detection.asset : 'Market unknown';
       el('market-type').textContent = recognized ? detection.market_type : 'UNKNOWN';
       el('detection').textContent = recognized ? 'UNVERIFIED' : (detection.status === 'STALE' ? 'STALE' : 'UNKNOWN');

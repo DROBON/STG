@@ -63,6 +63,8 @@ print(json.dumps(s.status(n+0.003)))`], {cwd:__dirname + '/..', encoding:'utf8'}
   next = response(live); interval(); await tick();
   assert.match(elements['screen-pipeline'].textContent, /Frame 3.*claim unverified.*candle\/scale\/closure UNKNOWN.*history BLOCKED/);
   assert.match(elements['screen-pipeline'].textContent, /consecutive unverified client claims \(2 delivered\)/);
+  assert.match(elements['screen-pipeline'].textContent, /2 visual-slot claims, 2 observations; market chronology UNKNOWN/);
+  assert.match(elements['screen-pipeline'].textContent, /candle time\/closure UNKNOWN.*feed freshness UNKNOWN/);
   assert.match(elements['screen-pipeline'].textContent, /indicators\/zones BLOCK: no validated closed series.*MTF BLOCK/);
   assert.equal(elements.signal.textContent, 'WAIT');
   next = response({...live, screen_diagnostic:{...live.screen_diagnostic,
@@ -78,6 +80,9 @@ print(json.dumps(s.status(n+0.003)))`], {cwd:__dirname + '/..', encoding:'utf8'}
   }
   next = response({...live, screen_diagnostic:{status:'UNAVAILABLE', decision:'WAIT', reason:'<script>CALL</script>'}});
   interval(); await tick(); assert.doesNotMatch(elements['screen-pipeline'].textContent, /script|CALL/);
+  next = response({...live, screen_diagnostic:{...live.screen_diagnostic, observed_at:Date.now()/1000-10, expires_at:Date.now()/1000-4}});
+  interval(); await tick(); assert.equal(elements['screen-status'].textContent, 'UNAVAILABLE');
+  assert.match(elements['screen-pipeline'].textContent, /frame stale/);
   next = response({...live, detection:{...live.detection, market_type:'OTC'}}); interval(); await tick();
   assert.equal(elements['screen-status'].textContent, 'UNAVAILABLE');
   assert.equal(elements['screen-pipeline'].textContent, 'No current observation · WAIT');

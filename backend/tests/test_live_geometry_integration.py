@@ -1,5 +1,6 @@
 """Android wire-contract fixtures through the real bridge and tracker; no device/feed claim."""
 import datetime as dt
+import json
 import unittest
 from unittest.mock import patch
 
@@ -57,6 +58,50 @@ class LiveGeometryIntegration(unittest.TestCase):
         self.assertEqual(self.state.status(self.t + 3)['screen_diagnostic']['single_frame_research']['status'], 'UNKNOWN')
         self.assertNotIn('1.10', str(self.state.screen_lease))
         self.assertEqual(self.state.status(self.t + 3)['signal'], 'WAIT')
+
+    def test_bounded_visual_candidate_series_and_evidence_are_never_verified_candles(self):
+        first = self.send(2)['screen_diagnostic']
+        series = first['candidate_series']
+        refs = [c['ref'] for c in series['candidates']]
+        self.assertEqual((series['status'], series['classification'], series['ordering']),
+                         ('UNANCHORED','VISUAL_SLOT_CLAIMS','VISUAL_ONLY_UNVERIFIED'))
+        self.assertEqual((series['candidate_count'], series['observation_count']), (2, 1))
+        self.assertTrue(all(c['identity'] == c['timestamp'] == c['closure'] == 'UNKNOWN' and c['eligibility'] == 'BLOCK' for c in series['candidates']))
+        second = self.send(3, estimate={'open':'1.10', 'high':'1.20', 'low':'1.00', 'close':'1.10'})['screen_diagnostic']
+        self.assertEqual([c['ref'] for c in second['candidate_series']['candidates']], refs)
+        self.assertEqual([o['frame_id'] for o in second['candidate_series']['observations']], [2,3])
+        self.assertEqual(second['single_frame_research']['input_context']['visual_slot_ref'], refs[-1])
+        self.assertIsNone(second['single_frame_research']['input_context']['candle_ref'])
+        checks = second['research_eligibility']['candidate_validation']
+        self.assertEqual((checks['source'], checks['identity'], checks['candle_time'], checks['timeframe'], checks['closure']),
+                         ('CLIENT_CLAIM','UNKNOWN','UNKNOWN','UNKNOWN','UNKNOWN'))
+        self.assertEqual(checks['ohlc'], 'SCHEMA_CHECKED_UNVERIFIED')
+        self.assertEqual(checks['freshness'], 'DELIVERY_AGE_CHECKED_NOT_FEED_FRESHNESS')
+        gap = self.send(5)['screen_diagnostic']['candidate_series']
+        self.assertNotEqual([c['ref'] for c in gap['candidates']], refs)
+        self.assertEqual([o['frame_id'] for o in gap['observations']], [5])
+        self.assertNotIn('1.10', str(self.state.screen_lease))
+
+    def test_candidate_series_bounds_and_missing_association_reset(self):
+        for i in (2,3):
+            result = self.send(i, candidates=128)['screen_diagnostic']['candidate_series']
+        self.assertEqual((result['candidate_count'], len(result['candidates']), result['candidates_truncated']), (128, 8, True))
+        refs = [c['ref'] for c in result['candidates']]
+        old = frame(self.lease, 4, self.t+4, candidates=128); del old['geometry_association']
+        self.assertEqual(self.state.screen_frame(old, self.t+4)['screen_diagnostic']['candidate_series']['status'], 'UNKNOWN')
+        next_series = self.send(5, candidates=128)['screen_diagnostic']['candidate_series']
+        self.assertNotEqual([c['ref'] for c in next_series['candidates']], refs)
+        self.assertEqual(len(self.state.screen_lease['tracker'].visual_slots), 128)
+
+    def test_observation_tail_and_maximum_response_remain_bounded(self):
+        for i in range(2, 30):
+            at = self.t + i / 10
+            response = self.state.screen_frame(frame(self.lease, i, at, candidates=128), at)
+        series = response['screen_diagnostic']['candidate_series']
+        self.assertEqual(series['observation_count'], 28)
+        self.assertEqual(len(series['observations']), 16)
+        self.assertEqual(series['observations'][0]['frame_id'], 14)
+        self.assertLess(len(json.dumps({'status':response}, separators=(',', ':')).encode()), 65536)
 
     def test_coalescing_gap_resets_and_next_consecutive_reacquires(self):
         self.send(2); self.send(3)

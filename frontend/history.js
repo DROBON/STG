@@ -101,6 +101,48 @@
     refreshOutcomes();
     setInterval(refreshOutcomes, 15000);
   }
+  const screenStatus = document.getElementById('screen-history-status');
+  const screenList = document.getElementById('screen-history-list');
+  if (screenStatus && screenList) {
+    let screenEpoch = 0, screenInflight = false;
+    const screenReasons = {
+      UNANCHORED:['FIRST_DELIVERED_FRAME','CONSECUTIVE_CLIENT_CLAIMS','DELIVERY_GAP','SEGMENT_OR_CONTEXT_CHANGED'],
+      UNKNOWN:['NO_ASSOCIATION_CLAIM','INVALID_GEOMETRY'],
+      UNAVAILABLE:['NO_OBSERVATION','AWAITING_FRAME','MARKET_REVISION_CHANGED','INVALID_CLAIM','STALE_OR_REPLAYED_FRAME',
+        'CHART_CONTEXT_CHANGED','INVALID_ASSOCIATION','INVALID_ESTIMATE','STOPPED_OR_RETIRED','LEASE_STALE_OR_REVOKED','FRAME_STALE']
+    };
+    const clearScreen = message => { screenList.replaceChildren(); screenStatus.textContent = message; };
+    async function refreshScreen() {
+      if (screenInflight || document.hidden) return;
+      screenInflight = true; const captured = screenEpoch;
+      const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        const response = await fetch('/api/dashboard/screen-history', {cache:'no-store', credentials:'same-origin', signal:controller.signal});
+        if (!response.ok) throw new Error('unavailable');
+        const data = await response.json();
+        if (document.hidden || captured !== screenEpoch) return;
+        if (data.account_context !== 'UNKNOWN' || typeof data.enabled !== 'boolean' || !Array.isArray(data.events)) throw new Error('invalid');
+        if (!data.enabled) { clearScreen('Screen diagnostic recording is off.'); return; }
+        screenList.replaceChildren();
+        for (const item of data.events.slice(0, 30)) {
+          if (!item || item.account_context !== 'UNKNOWN' || item.classification !== 'UNVERIFIED_DIAGNOSTIC' || item.decision !== 'BLOCK' ||
+              item.market_type_claim !== 'NORMAL' || typeof item.asset_claim !== 'string' || !/^[A-Z]{3}\/[A-Z]{3,4}$/.test(item.asset_claim) ||
+              !Number.isFinite(item.at) || !Object.prototype.hasOwnProperty.call(screenReasons, item.state) ||
+              !screenReasons[item.state].includes(item.reason)) continue;
+          const row = document.createElement('li');
+          row.textContent = `${new Date(item.at * 1000).toLocaleString()} · ${item.asset_claim} claim · ${item.state}: ${item.reason} · UNKNOWN account · BLOCK`;
+          screenList.append(row);
+        }
+        screenStatus.textContent = screenList.children.length ? 'Unverified diagnostic transitions only; not candle history.' : 'No screen diagnostic transitions.';
+      } catch (_) { if (!document.hidden && captured === screenEpoch) clearScreen('Screen diagnostic history unavailable.'); }
+      finally { clearTimeout(timer); screenInflight = false; if (!document.hidden && captured !== screenEpoch) refreshScreen(); }
+    }
+    document.addEventListener('visibilitychange', () => {
+      screenEpoch++;
+      if (document.hidden) clearScreen('Screen diagnostic history hidden in background.'); else refreshScreen();
+    });
+    refreshScreen(); setInterval(refreshScreen, 15000);
+  }
   const earlyStatus = document.getElementById('early-status');
   const earlyList = document.getElementById('early-list');
   const earlyAccount = document.getElementById('early-account');

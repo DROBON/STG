@@ -28,10 +28,19 @@ class RealMarketResearch:
         else:
             from indicators import technical_snapshot
         bars = []
-        for item in (prior + [cycle])[-500:]:
+        window = (prior + [cycle])[-500:]
+        for item in window:
             m = item['microstructure']
             bars.append((dt.datetime.fromisoformat(item['timestamp']), *(float(m[k]) for k in ('open','high','low','close'))))
         technical = technical_snapshot(bars, period, bars[-1][0] + dt.timedelta(seconds=period))
+        # References are input row indices within this import, not authenticated
+        # candle IDs. The contiguous window is reset on any missing/invalid row.
+        technical['input_context'] = {'source':'USER_CSV_UNVERIFIED', 'validation':'UNVERIFIED_IMPORT',
+            'timestamp_trust':'UNVERIFIED_CSV_CLAIM', 'timeframe_seconds_claim':period,
+            'freshness':'HISTORICAL_IMPORT_NOT_LIVE', 'closed_state':'CSV_REPLAY_ASSUMPTION',
+            'input_row_refs':[item['row'] for item in window], 'missing_data':'CONTIGUOUS_WINDOW_ONLY',
+            'as_of_claim':(bars[-1][0] + dt.timedelta(seconds=period)).isoformat(),
+            'calculation_version':'TECHNICAL_SNAPSHOT_1', 'decision':'BLOCK'}
         return {'status': 'UNVERIFIED_IMPORT', 'prior_contiguous_candles': len(prior),
                 'technical':technical, 'calibration_status': 'NOT_CALIBRATED', 'direction_candidate': None}
 

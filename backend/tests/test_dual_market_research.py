@@ -87,6 +87,13 @@ class DualResearchTests(unittest.TestCase):
         self.assertEqual(technical['bars'], 35)
         self.assertEqual(technical['signal'], 'BLOCK')
         self.assertEqual(technical['calibration_status'], 'NOT_CALIBRATED')
+        provenance = technical['input_context']
+        self.assertEqual((provenance['source'], provenance['validation'], provenance['timestamp_trust']),
+                         ('USER_CSV_UNVERIFIED', 'UNVERIFIED_IMPORT', 'UNVERIFIED_CSV_CLAIM'))
+        self.assertEqual((provenance['freshness'], provenance['closed_state'], provenance['decision']),
+                         ('HISTORICAL_IMPORT_NOT_LIVE', 'CSV_REPLAY_ASSUMPTION', 'BLOCK'))
+        self.assertEqual(provenance['input_row_refs'], [c['row'] for c in short['cycles']])
+        self.assertEqual(provenance['timeframe_seconds_claim'], 60)
         self.assertIsNotNone(technical['ema_20'])
         self.assertIsNotNone(technical['macd'])
         self.assertIsNone(technical['ema_50'])

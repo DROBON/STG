@@ -59,7 +59,7 @@ def unique_json_object(pairs):
 
 
 class State:
-    def __init__(self, history=None, decision_history=None):
+    def __init__(self, history=None, decision_history=None, screen_history=None):
         self.lock = threading.Lock()
         self.event = None
         self.event_invalid = False  # Expiry/clock rollback cannot revive a revision.
@@ -71,9 +71,22 @@ class State:
         self._instance = secrets.token_hex(16)  # Old jobs cannot match a replacement State.
         self.history = history
         self.history_error = False
+        self.screen_history = screen_history
+        self.screen_history_error = False
         self.screen_lease = None  # In-memory, revocable, client-claimed metadata only.
         self.screen_unavailable_reason = 'NO_OBSERVATION'
         self.screen_last_at = None  # Across lease restarts for the same observation revision.
+
+    def _record_screen(self, lease, state, reason, now):
+        # Only a separately enabled local diagnostic database. Never OHLC,
+        # candle/segment references, OCR text, pixels or authenticated account.
+        if self.screen_history is None or lease is None:
+            return
+        try:
+            self.screen_history.record(now, lease['asset'], lease['market_type'], state, reason)
+            self.screen_history_error = False
+        except (sqlite3.Error, OSError, ValueError):
+            self.screen_history_error = True
 
     def update(self, event, now=None):
         now = time.time() if now is None else now
@@ -128,6 +141,7 @@ class State:
                           'scan_status': scan_status, 'confidence': confidence if recognized else 0.0}
             self.observation_revision += 1
             if self.screen_lease is not None:
+                self._record_screen(self.screen_lease, 'UNAVAILABLE', 'MARKET_REVISION_CHANGED', now)
                 self.screen_unavailable_reason = 'MARKET_REVISION_CHANGED'
             self.screen_lease = None  # Every accepted header observation revokes prior frames.
             self.screen_last_at = None
@@ -210,6 +224,7 @@ class State:
             if isinstance(lease_id, str) and re.fullmatch(r'[0-9a-f]{32}', lease_id):
                 with self.lock:
                     if self.screen_lease and hmac.compare_digest(self.screen_lease['id'], lease_id):
+                        self._record_screen(self.screen_lease, 'UNAVAILABLE', 'INVALID_CLAIM', now)
                         self.screen_lease = None
                         self.screen_unavailable_reason = 'INVALID_CLAIM'
             raise ValueError('invalid screen claim')
@@ -225,6 +240,7 @@ class State:
                     observed_at < event['timestamp'] or not 0 <= now - observed_at <= 6 or request['frame_id'] <= lease['last_id'] or
                     (self.screen_last_at is not None and observed_at <= self.screen_last_at) or
                     (lease['last_at'] is not None and observed_at <= lease['last_at'])):
+                self._record_screen(lease, 'UNAVAILABLE', 'STALE_OR_REPLAYED_FRAME', now)
                 self.screen_lease = None
                 self.screen_unavailable_reason = 'STALE_OR_REPLAYED_FRAME'
                 raise ValueError('stale or replayed screen claim')
@@ -232,6 +248,7 @@ class State:
             # breaks continuity instead of mixing timeframes or chart sessions.
             if ((has_timeframe and lease['period_claim'] is not None and timeframe != lease['period_claim']) or
                     (has_chart_session and lease['chart_session_claim'] is not None and chart_session != lease['chart_session_claim'])):
+                self._record_screen(lease, 'UNAVAILABLE', 'CHART_CONTEXT_CHANGED', now)
                 self.screen_lease = None
                 self.screen_unavailable_reason = 'CHART_CONTEXT_CHANGED'
                 raise ValueError('screen chart context changed; new lease required')
@@ -249,6 +266,7 @@ class State:
                 lease['rescan'] = None
             tracker = lease['tracker']
             if lease['frame'] and now > lease['frame']['expires_at']:
+                self._record_screen(lease, 'UNAVAILABLE', 'FRAME_STALE', now)
                 tracker.reset_geometry()
                 lease['rescan'] = None
             geometry_tracking = {'status':'UNKNOWN', 'reason':'NO_ASSOCIATION_CLAIM', 'decision':'WAIT'}
@@ -258,6 +276,7 @@ class State:
                     'asset':lease['asset'], 'market_type':lease['market_type'], 'candidates':request['candidates'],
                     'chart_session':current_scope}, dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat())
                 if geometry_tracking['status'] == 'INVALID':
+                    self._record_screen(lease, 'UNAVAILABLE', 'INVALID_ASSOCIATION', now)
                     self.screen_lease = None
                     self.screen_unavailable_reason = 'INVALID_ASSOCIATION'
                     raise ValueError('invalid geometry association')
@@ -267,13 +286,14 @@ class State:
                 if tracker.geometry is not None:
                     lease['rescan'] = None
                 tracker.reset_geometry()  # Legacy, missing or unsafe frame cannot bridge a segment.
-            eligibility = screen_research_eligibility(request['frame_id'], geometry_tracking, estimate is not None)
+            candidates = tracker.candidate_series()
+            eligibility = screen_research_eligibility(request['frame_id'], geometry_tracking, estimate is not None, candidates)
             lease['frame'] = {'frame_id':request['frame_id'], 'observed_at':observed_at, 'acquired_at':now,
                               'expires_at':min(observed_at + 6, lease['expires_at']),
                               'geometry_status':request['geometry_status'], 'candidates':request['candidates'],
                               'ocr_status':request['ocr_status'], 'estimate_processed':estimate is not None,
                               'timeframe_processed':has_timeframe, 'geometry_tracking':geometry_tracking,
-                              'research_eligibility':eligibility,
+                              'candidate_series':candidates, 'research_eligibility':eligibility,
                               'chart_context':({'status':'CLAIM_UNVERIFIED', 'session_claim':chart_session,
                                                 'asset_claim':lease['asset'], 'market_type_claim':lease['market_type'],
                                                 'period_seconds_claim':timeframe, 'account':'UNKNOWN', 'decision':'WAIT'}
@@ -289,6 +309,7 @@ class State:
                 track, tracker_evidence = lease['tracker'].observe_unanchored(
                     tracker_frame, dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat())
                 if track['status'] != 'UNANCHORED' or tracker_evidence is None:
+                    self._record_screen(lease, 'UNAVAILABLE', 'INVALID_ESTIMATE', now)
                     self.screen_lease = None
                     self.screen_unavailable_reason = 'INVALID_ESTIMATE'
                     raise ValueError('invalid screen estimate')
@@ -310,7 +331,13 @@ class State:
                                     'capture_generation':association['capture_generation'] if has_association else None,
                                     'asset_claim':lease['asset'], 'market_type_claim':lease['market_type'],
                                     'timeframe_seconds_claim':timeframe if has_timeframe else None,
-                                    'validation':'UNVERIFIED', 'candle_ref':None, 'closure':'UNKNOWN'}}
+                                    'validation':'UNVERIFIED', 'candle_ref':None,
+                                    'visual_slot_ref':candidates['candidates'][-1]['ref'] if candidates['status'] == 'UNANCHORED' else None,
+                                    'closure':'UNKNOWN'}}
+            if geometry_tracking['status'] == 'UNANCHORED':
+                self._record_screen(lease, 'UNANCHORED', geometry_tracking['reason'], now)
+            else:
+                self._record_screen(lease, 'UNKNOWN', 'INVALID_GEOMETRY' if request['geometry_status'] != 'PARTIAL' else 'NO_ASSOCIATION_CLAIM', now)
             # Evidence, shapes and OHLC exist only in this response; a later
             # status read cannot revive them or append them to historical data.
             return self._status(now, tracker_evidence=tracker_evidence, timeframe_claim=timeframe,
@@ -379,6 +406,7 @@ class State:
             raise ValueError('invalid screen stop')
         with self.lock:
             if self.screen_lease and hmac.compare_digest(self.screen_lease['id'], request['lease']):
+                self._record_screen(self.screen_lease, 'UNAVAILABLE', 'STOPPED_OR_RETIRED', time.time())
                 self.screen_lease = None
                 self.screen_unavailable_reason = 'STOPPED_OR_RETIRED'
         return {'state':'WAIT'}
@@ -421,10 +449,12 @@ class State:
         if lease and (not fresh or lease['revision'] != self.observation_revision or
                       not lease['issued_at'] <= now <= lease['expires_at'] or
                       (lease['frame'] and now < lease['frame']['acquired_at'])):
+            self._record_screen(lease, 'UNAVAILABLE', 'LEASE_STALE_OR_REVOKED', now)
             self.screen_lease = None
             self.screen_unavailable_reason = 'LEASE_STALE_OR_REVOKED'
             lease = None
         if lease and lease['frame'] and now > lease['frame']['expires_at']:
+            self._record_screen(lease, 'UNAVAILABLE', 'FRAME_STALE', now)
             lease['frame'] = None  # Expired data cannot reappear after a clock change.
             self.screen_unavailable_reason = 'FRAME_STALE'
             lease['tracker'].reset_geometry()
@@ -438,6 +468,7 @@ class State:
             fresh = False
             # Do not leave screen evidence attached to a revoked header revision.
             if self.screen_lease is not None:
+                self._record_screen(self.screen_lease, 'UNAVAILABLE', 'LEASE_STALE_OR_REVOKED', now)
                 self.screen_lease = None
                 self.screen_unavailable_reason = 'LEASE_STALE_OR_REVOKED'
                 screen = None
@@ -453,6 +484,7 @@ class State:
                 'account_verification':'UNAVAILABLE', 'gate_evaluation': gate_report,
                 'decision_lifecycle': lifecycle,
                 'decision_history_status': 'DISABLED' if self.decisions.history is None else ('ERROR' if self.decisions.history_error else 'ENABLED'),
+                'screen_history_status': 'DISABLED' if self.screen_history is None else ('ERROR' if self.screen_history_error else 'ENABLED'),
                 'generation': self.generation, 'observation_revision': self.observation_revision, 'observation_instance': self._instance,
                 'screen_diagnostic': ({**screen, 'classification':'CLIENT_CLAIM', 'decision':'WAIT', 'timeframe':'UNKNOWN',
                                        'candle_closure':'UNKNOWN',
@@ -629,7 +661,7 @@ class Handler(BaseHTTPRequestHandler):
             self.static_file(name, 'text/html; charset=utf-8'); return
         if path in ('/dashboard.css', '/dashboard.js', '/history.js', '/candle-replay.js', '/risk-preview.js'):
             self.static_file(path[1:], 'text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8'); return
-        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/wait-history', '/api/dashboard/outcomes', '/api/dashboard/early-history', '/api/dashboard/mtf-history', '/api/dashboard/pattern-history', '/api/dashboard/zone-history'):
+        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/screen-history', '/api/dashboard/wait-history', '/api/dashboard/outcomes', '/api/dashboard/early-history', '/api/dashboard/mtf-history', '/api/dashboard/pattern-history', '/api/dashboard/zone-history'):
             if self.headers.get('Origin') is not None and not self.valid_origin():
                 self.reply(403, {'error': 'invalid origin'}); return
             if not self.server.session_valid(self.current_session()):
@@ -646,6 +678,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.outcome_history_response(); return
             if path.endswith('/wait-history'):
                 self.wait_history_response(); return
+            if path.endswith('/screen-history'):
+                self.screen_history_response(); return
             if path.endswith('/history'):
                 self.history_response(); return
             self.reply(200, {'status': self.server.state.status()}); return
@@ -664,6 +698,8 @@ class Handler(BaseHTTPRequestHandler):
             self.history_response(); return
         if path == '/api/wait-history':
             self.wait_history_response(); return
+        if path == '/api/screen-history':
+            self.screen_history_response(); return
         if path != '/api/status':
             self.reply(404, {'error': 'not found'}); return
         self.reply(200, {'status': self.server.state.status()})
@@ -677,6 +713,17 @@ class Handler(BaseHTTPRequestHandler):
         except (sqlite3.Error, OSError):
             self.reply(503, {'error': 'history unavailable'}); return
         self.reply(200, {'enabled': True, 'observations': rows})
+
+    def screen_history_response(self):
+        # No caller-supplied account scope: this database is UNKNOWN only.
+        if urlsplit(self.path).query:
+            self.reply(400, {'error':'screen history has no account filter'}); return
+        history = self.server.state.screen_history
+        try:
+            rows = history.recent() if history is not None else []
+        except (sqlite3.Error, OSError, ValueError):
+            self.reply(503, {'error':'screen history unavailable'}); return
+        self.reply(200, {'enabled':history is not None, 'account_context':'UNKNOWN', 'events':rows})
 
     def wait_history_response(self):
         history = self.server.state.decisions.history
@@ -939,6 +986,7 @@ def main():
     parser.add_argument('--config-dir', type=Path, default=Path.home() / '.stg-phone')
     parser.add_argument('--record-detections', action='store_true', help='opt in to private unverified detection history')
     parser.add_argument('--record-wait-decisions', action='store_true', help='opt in to separate private WAIT-decision transition history (no prices or outcomes)')
+    parser.add_argument('--record-screen-diagnostics', action='store_true', help='opt in to private UNKNOWN-account screen diagnostic transitions (no prices, pixels or candidate IDs)')
     parser.add_argument('--record-research-outcomes', action='store_true', help='opt in to private hypothetical research summaries (CSV SHA-256 and aggregate counts; never broker outcomes)')
     parser.add_argument('--record-early-research', action='store_true', help='opt in to private offline hypotheses (includes claimed reference price; not live signals)')
     parser.add_argument('--record-mtf-research', action='store_true', help='opt in to private offline multi-timeframe snapshots (includes claimed OHLC; not signals)')
@@ -970,6 +1018,16 @@ def main():
             decision_history = WaitDecisionHistory(args.config_dir / 'wait-decisions.sqlite3')
         except (ValueError, OSError, sqlite3.Error) as exc:
             raise SystemExit('Cannot initialize private WAIT-decision history; check permissions and database.') from exc
+    screen_history = None
+    if args.record_screen_diagnostics:
+        try:
+            if __package__:
+                from .detection_history import ScreenDiagnosticHistory
+            else:
+                from detection_history import ScreenDiagnosticHistory
+            screen_history = ScreenDiagnosticHistory(args.config_dir / 'screen-diagnostics.sqlite3')
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise SystemExit('Cannot initialize private screen diagnostic history; check permissions and database.') from exc
     outcome_history = None
     if args.record_research_outcomes:
         try:
@@ -1020,7 +1078,7 @@ def main():
             zone_history = ZoneHistory(args.config_dir / 'zone-research.sqlite3')
         except (ValueError, OSError, sqlite3.Error) as exc:
             raise SystemExit('Cannot initialize private zone history; check permissions and database.') from exc
-    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history), outcome_history, early_history, mtf_history, pattern_history, zone_history)
+    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history, screen_history), outcome_history, early_history, mtf_history, pattern_history, zone_history)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(str(args.config_dir / 'cert.pem'), str(args.config_dir / 'key.pem'))

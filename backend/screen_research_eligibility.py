@@ -6,16 +6,28 @@ history, confirmed pattern, MTF alignment or trading signal.
 """
 
 
-def screen_research_eligibility(frame_id, association, has_estimate):
+def screen_research_eligibility(frame_id, association, has_estimate, candidate_series=None):
     if type(frame_id) is not int or frame_id < 1 or type(has_estimate) is not bool:
         raise ValueError('invalid observation context')
     associated = (isinstance(association, dict) and association.get('status') == 'UNANCHORED' and
                   association.get('frame_id') == frame_id and association.get('validation') == 'CLIENT_CLAIM')
+    series_current = (associated and isinstance(candidate_series, dict) and
+                      candidate_series.get('status') == 'UNANCHORED' and candidate_series.get('frame_id') == frame_id and
+                      candidate_series.get('segment_id') == association.get('segment_id'))
     return {
         'frame_id': frame_id,
         'source': 'SCREEN_ESTIMATED' if has_estimate else 'GEOMETRY_ONLY',
         'validation': 'UNVERIFIED', 'association': 'CLIENT_CLAIM' if associated else 'UNKNOWN',
         'identity': 'UNKNOWN', 'timeframe': 'UNKNOWN', 'closure': 'UNKNOWN',
+        'candidate_validation': {
+            'status':'BLOCK', 'reason':'INDEPENDENT_CANDLE_EVIDENCE_UNAVAILABLE',
+            'source':'CLIENT_CLAIM', 'identity':'UNKNOWN', 'candle_time':'UNKNOWN',
+            'timeframe':'UNKNOWN', 'geometry':'CLIENT_CLAIM' if series_current else 'UNKNOWN',
+            'scale':'USER_CLAIM_UNVERIFIED' if has_estimate else 'UNKNOWN',
+            'ohlc':'SCHEMA_CHECKED_UNVERIFIED' if has_estimate else 'UNKNOWN',
+            'frame_continuity': ('CONSECUTIVE_CLIENT_CLAIMS' if series_current and association.get('reason') == 'CONSECUTIVE_CLIENT_CLAIMS' else 'UNKNOWN'),
+            'freshness':'DELIVERY_AGE_CHECKED_NOT_FEED_FRESHNESS', 'closure':'UNKNOWN',
+            'contradictions':'NOT_INDEPENDENTLY_CHECKED', 'missing_candles':'UNKNOWN'},
         'exploratory_shape': 'RESPONSE_ONLY' if has_estimate else 'BLOCK',
         'indicators': {'status':'BLOCK', 'reason':'NO_VALIDATED_CLOSED_CANDLE_SERIES'},
         'pattern_lifecycle': {'status':'BLOCK', 'reason':'NO_VALIDATED_CANDLE_IDENTITY_OR_CLOSURE'},
