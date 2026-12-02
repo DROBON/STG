@@ -219,6 +219,38 @@ class TlsIntegrationTests(unittest.TestCase):
         return self.raw_call('POST', '/dashboard/login', urlencode({'token': self.token}),
                              {'Origin': origin, 'Content-Type': 'application/x-www-form-urlencoded'})
 
+    def test_research_outcome_history_opt_in_authentication_and_isolation(self):
+        from backend.detection_history import ResearchOutcomeHistory
+        from backend.tests.test_dual_market_research import dataset
+        with tempfile.TemporaryDirectory() as directory:
+            self.server.outcome_history = ResearchOutcomeHistory(Path(directory) / 'outcomes.sqlite3')
+            self.addCleanup(setattr, self.server, 'outcome_history', None)
+            self.assertEqual(self.call('GET', '/api/outcomes', token='bad')[0], 401)
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/outcomes')[0], 401)
+            _, headers, _ = self.login(); cookie = headers['Set-Cookie'].split(';', 1)[0]
+            origin = f'https://127.0.0.1:{self.server.server_port}'
+            auth = {'Cookie':cookie, 'Origin':origin, 'Content-Type':'application/json'}
+            payload = {'csv':dataset(50), 'asset':'EUR/USD', 'market_type':'OTC', 'period_seconds':60}
+            before = self.server.state.status()
+            status, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)
+            self.assertEqual(status, 200)
+            research = json.loads(raw)['research']
+            self.assertEqual(research['signal'], 'BLOCK')
+            self.assertEqual(research['outcome_history_status'], 'RECORDED_HYPOTHETICAL_ONLY')
+            status, response = self.call('GET', '/api/outcomes?category=HYPOTHETICAL_BACKTEST')
+            self.assertEqual(status, 200); self.assertTrue(response['enabled'])
+            self.assertEqual(len(response['outcomes']), 2)
+            self.assertTrue(all(r['classification'] == 'HYPOTHETICAL_BACKTEST' and not r['broker_outcome'] for r in response['outcomes']))
+            self.assertEqual(self.call('GET', '/api/outcomes?category=VERIFIED_BROKER_OUTCOME')[1]['outcomes'], [])
+            self.assertEqual(self.call('GET', '/api/outcomes?category=BAD')[0], 400)
+            self.assertEqual(self.call('GET', '/api/outcomes?category=UNKNOWN_OUTCOME&category=UNKNOWN_OUTCOME')[0], 400)
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/outcomes', headers={'Cookie':cookie, 'Origin':'https://evil.example'})[0], 403)
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/outcomes', headers={'Cookie':cookie})[0], 200)
+            self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload)[:-1] + ',"asset":"EUR/USD"}', auth)[0], 400)
+            after = self.server.state.status()
+            self.assertEqual(after['signal'], 'WAIT')
+            self.assertEqual(after['observation_revision'], before['observation_revision'])
+
     def test_dashboard_login_session_and_logout(self):
         status, headers, body = self.raw_call('GET', '/')
         self.assertEqual(status, 200)

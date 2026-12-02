@@ -45,6 +45,59 @@
     if (document.hidden) clear('History hidden while dashboard is in background.');
     else refresh();
   });
+  // Separate research-only history; this cannot display an observation as a verified outcome.
+  const outcomeStatus = document.getElementById('outcome-status');
+  const outcomeList = document.getElementById('outcome-list');
+  const outcomeFilter = document.getElementById('outcome-filter');
+  if (outcomeStatus && outcomeList && outcomeFilter) {
+    const categories = ['HYPOTHETICAL_BACKTEST', 'VERIFIED_BROKER_OUTCOME', 'UNVERIFIED_OBSERVATION', 'UNKNOWN_OUTCOME'];
+    let version = 0;
+    let controller = null;
+    function clearOutcomes(message) { outcomeList.replaceChildren(); outcomeStatus.textContent = message; }
+    async function refreshOutcomes() {
+      const category = outcomeFilter.value;
+      const captured = ++version;
+      if (controller) controller.abort();
+      if (document.hidden || !categories.includes(category)) { clearOutcomes('Outcome history hidden or unavailable.'); return; }
+      const request = new AbortController(); controller = request;
+      const timer = setTimeout(() => request.abort(), 4000);
+      try {
+        const response = await fetch('/api/dashboard/outcomes?category=' + category,
+          {cache: 'no-store', credentials: 'same-origin', signal: request.signal});
+        if (!response.ok) throw new Error('unavailable');
+        const data = await response.json();
+        if (document.hidden || version !== captured) return;
+        if (!data.enabled) { clearOutcomes('Research outcome history is off; opt in locally.'); return; }
+        if (!Array.isArray(data.outcomes)) throw new Error('invalid');
+        outcomeList.replaceChildren();
+        for (const item of data.outcomes.slice(0, 30)) {
+          if (category !== 'HYPOTHETICAL_BACKTEST' || item.classification !== category || item.broker_outcome !== false ||
+              item.source_identity !== 'USER_CSV_UNVERIFIED' || item.verification !== 'NOT_AUTHENTICATED' ||
+              !Number.isFinite(item.recorded_at) || !/^[A-Z]{3}\/[A-Z]{3,4}$/.test(item.asset_claim) ||
+              !['NORMAL', 'OTC'].includes(item.market_type_claim) ||
+              !['correct','incorrect','draw','period_seconds','fold_index'].every(k => Number.isInteger(item[k]) && item[k] >= 0)) continue;
+          const date = new Date(item.recorded_at * 1000);
+          if (!Number.isFinite(date.getTime())) continue;
+          const row = document.createElement('li');
+          row.textContent = `${date.toISOString()} · ${item.asset_claim} · ${item.market_type_claim} · ${item.period_seconds}s · fold ${item.fold_index} · HYPOTHETICAL only · correct ${item.correct}, incorrect ${item.incorrect}, draw ${item.draw} · not broker outcomes`;
+          outcomeList.append(row);
+        }
+        outcomeStatus.textContent = outcomeList.children.length ? 'Hypothetical unverified research only; no real outcomes.' : 'No records in this classification.';
+      } catch (_) {
+        if (!document.hidden && captured === version) clearOutcomes('Outcome history unavailable.');
+      } finally {
+        clearTimeout(timer);
+        if (version === captured) controller = null;
+      }
+    }
+    outcomeFilter.addEventListener('change', refreshOutcomes);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { version++; if (controller) controller.abort(); clearOutcomes('Outcome history hidden in background.'); }
+      else refreshOutcomes();
+    });
+    refreshOutcomes();
+    setInterval(refreshOutcomes, 15000);
+  }
   refresh();
   setInterval(refresh, 15000);
 })();

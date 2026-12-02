@@ -7,7 +7,7 @@ const vm = require('node:vm');
   const status = {textContent: ''};
   const list = {children: [], replaceChildren() { this.children = []; }, append(child) { this.children.push(child); }};
   const listeners = {};
-  const document = {hidden: false, getElementById: id => id === 'history-status' ? status : list,
+  const document = {hidden: false, getElementById: id => id === 'history-status' ? status : id === 'history-list' ? list : null,
     createElement: () => ({textContent: ''}), addEventListener: (name, cb) => { listeners[name] = cb; }};
   let next = {ok: true, json: async () => ({enabled: false, observations: []})};
   let interval;
@@ -30,5 +30,29 @@ const vm = require('node:vm');
   next = {ok: false};
   document.hidden = false; listeners.visibilitychange(); await tick();
   assert.equal(status.textContent, 'History unavailable.');
-  console.log('History controlled tests passed: disabled, records, text escaping, background, offline.');
+  // Separate view accepts only hypothetical records and ignores forged broker claims.
+  const outStatus = {textContent: ''};
+  const outList = {children: [], replaceChildren() { this.children = []; }, append(child) { this.children.push(child); }};
+  const change = {};
+  const filter = {value: 'HYPOTHETICAL_BACKTEST', addEventListener: (name, cb) => { change[name] = cb; }};
+  const listeners2 = {};
+  const doc2 = {hidden: false, getElementById: id => ({'history-status':status, 'history-list':list,
+    'outcome-status':outStatus, 'outcome-list':outList, 'outcome-filter':filter})[id] || null,
+    createElement: () => ({textContent: ''}), addEventListener: (name, cb) => { (listeners2[name] ||= []).push(cb); }};
+  const hypothetical = {classification:'HYPOTHETICAL_BACKTEST', broker_outcome:false, source_identity:'USER_CSV_UNVERIFIED',
+    verification:'NOT_AUTHENTICATED', recorded_at:1767225600, asset_claim:'EUR/USD', market_type_claim:'OTC',
+    period_seconds:60, fold_index:0, correct:3, incorrect:2, draw:1};
+  let category = 'HYPOTHETICAL_BACKTEST';
+  const ctx2 = {document:doc2, AbortController, Date, Number, setTimeout:()=>1, clearTimeout:()=>{}, setInterval:()=>{},
+    fetch: async url => url.startsWith('/api/dashboard/outcomes') ? {ok:true, json:async()=>({enabled:true,
+      outcomes: category === 'HYPOTHETICAL_BACKTEST' ? [hypothetical, {...hypothetical, classification:'VERIFIED_BROKER_OUTCOME'}] : [hypothetical]})}
+      : {ok:true,json:async()=>({enabled:false, observations:[]})}};
+  vm.runInNewContext(fs.readFileSync(__dirname + '/history.js', 'utf8'), ctx2);
+  await tick();
+  assert.equal(outList.children.length, 1); assert.match(outList.children[0].textContent, /HYPOTHETICAL only/);
+  category = filter.value = 'VERIFIED_BROKER_OUTCOME'; change.change(); await tick();
+  assert.equal(outList.children.length, 0); assert.match(outStatus.textContent, /No records/);
+  doc2.hidden = true; listeners2.visibilitychange.forEach(fn => fn());
+  assert.equal(outList.children.length, 0); assert.match(outStatus.textContent, /hidden/);
+  console.log('History controlled tests passed: disabled, records, safe text, background, offline, outcome filters and forged classification.');
 })().catch(err => { console.error(err); process.exitCode = 1; });

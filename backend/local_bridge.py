@@ -182,12 +182,13 @@ class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, address, token, state=None):
+    def __init__(self, address, token, state=None, outcome_history=None):
         if address[0] != '127.0.0.1':
             raise ValueError('loopback only')
         super().__init__(address, Handler)
         self.token = token
         self.state = state or State()
+        self.outcome_history = outcome_history
         self.session_lock = threading.Lock()
         self.sessions = {}
         self.login_attempts = []
@@ -287,17 +288,21 @@ class Handler(BaseHTTPRequestHandler):
             self.static_file(name, 'text/html; charset=utf-8'); return
         if path in ('/dashboard.css', '/dashboard.js', '/history.js', '/candle-replay.js'):
             self.static_file(path[1:], 'text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8'); return
-        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/wait-history'):
+        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/wait-history', '/api/dashboard/outcomes'):
             if self.headers.get('Origin') is not None and not self.valid_origin():
                 self.reply(403, {'error': 'invalid origin'}); return
             if not self.server.session_valid(self.current_session()):
                 self.reply(401, {'error': 'session required'}); return
+            if path.endswith('/outcomes'):
+                self.outcome_history_response(); return
             if path.endswith('/wait-history'):
                 self.wait_history_response(); return
             if path.endswith('/history'):
                 self.history_response(); return
             self.reply(200, {'status': self.server.state.status()}); return
         if not self.authorized(): return
+        if path == '/api/outcomes':
+            self.outcome_history_response(); return
         if path == '/api/history':
             self.history_response(); return
         if path == '/api/wait-history':
@@ -326,6 +331,25 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {'error': 'history unavailable'}); return
         self.reply(200, {'enabled': True, 'decisions': rows})
 
+    def outcome_history_response(self):
+        try:
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+            if set(query) - {'category'} or any(len(v) != 1 for v in query.values()):
+                raise ValueError('invalid filter')
+            category = query.get('category', [None])[0]
+            # Validate filters even if history is disabled.
+            allowed = {'VERIFIED_BROKER_OUTCOME', 'UNVERIFIED_OBSERVATION', 'HYPOTHETICAL_BACKTEST', 'UNKNOWN_OUTCOME'}
+            if category is not None and category not in allowed:
+                raise ValueError('invalid category')
+        except ValueError:
+            self.reply(400, {'error': 'invalid outcome filter'}); return
+        history = self.server.outcome_history
+        try:
+            rows = history.recent(category=category) if history is not None else []
+        except (sqlite3.Error, OSError, ValueError):
+            self.reply(503, {'error': 'outcome history unavailable'}); return
+        self.reply(200, {'enabled': history is not None, 'outcomes': rows})
+
     def candle_replay(self, dual_market=False):
         # Imported offline data never modifies live state, history or signals.
         if not self.valid_origin() or not self.server.session_valid(self.current_session()):
@@ -334,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get('Content-Length', '-1'))
             if not 0 < length <= 128000 or self.headers.get('Transfer-Encoding') or self.headers.get_content_type() != 'application/json':
                 raise ValueError('invalid request')
-            request = json.loads(self.rfile.read(length).decode('utf-8'))
+            request = json.loads(self.rfile.read(length).decode('utf-8'), object_pairs_hook=unique_json_object)
             if not isinstance(request, dict) or set(request) != {'csv', 'asset', 'market_type', 'period_seconds'}:
                 raise ValueError('invalid request fields')
             if dual_market:
@@ -352,6 +376,15 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, UnicodeError, OverflowError, csv.Error, RecursionError):
             message = 'Invalid import, unsupported market, or limits exceeded.' if dual_market else 'Invalid import, unsupported market, or limits exceeded. OTC is blocked.'
             self.reply(400, {'error': message}); return
+        if dual_market:
+            history = self.server.outcome_history
+            result['outcome_history_status'] = 'DISABLED'
+            if history is not None:
+                try:
+                    history.record_research(result, time.time())
+                    result['outcome_history_status'] = 'RECORDED_HYPOTHETICAL_ONLY'
+                except (sqlite3.Error, OSError, ValueError):
+                    result['outcome_history_status'] = 'ERROR'
         self.reply(200, {'research': result})
 
     def do_POST(self):
@@ -409,6 +442,7 @@ def main():
     parser.add_argument('--config-dir', type=Path, default=Path.home() / '.stg-phone')
     parser.add_argument('--record-detections', action='store_true', help='opt in to private unverified detection history')
     parser.add_argument('--record-wait-decisions', action='store_true', help='opt in to separate private WAIT-decision transition history (no prices or outcomes)')
+    parser.add_argument('--record-research-outcomes', action='store_true', help='opt in to private hypothetical research summaries (CSV SHA-256 and aggregate counts; never broker outcomes)')
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error('port must be 1024..65535')
@@ -435,7 +469,17 @@ def main():
             decision_history = WaitDecisionHistory(args.config_dir / 'wait-decisions.sqlite3')
         except (ValueError, OSError, sqlite3.Error) as exc:
             raise SystemExit('Cannot initialize private WAIT-decision history; check permissions and database.') from exc
-    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history))
+    outcome_history = None
+    if args.record_research_outcomes:
+        try:
+            if __package__:
+                from .detection_history import ResearchOutcomeHistory
+            else:
+                from detection_history import ResearchOutcomeHistory
+            outcome_history = ResearchOutcomeHistory(args.config_dir / 'research-outcomes.sqlite3')
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise SystemExit('Cannot initialize private research outcome history; check permissions and database.') from exc
+    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history), outcome_history)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(str(args.config_dir / 'cert.pem'), str(args.config_dir / 'key.pem'))

@@ -168,3 +168,120 @@ class WaitDecisionHistory:
                               'FROM wait_events WHERE at >= ? ORDER BY id DESC LIMIT ?', (time.time() - MAX_AGE, limit)).fetchall()
         fields = ('decision_id','at','state','reason','generation','revision','asset','market_type','expires_at')
         return [dict(zip(fields, row)) for row in rows]
+
+
+class ResearchOutcomeHistory:
+    """Optional private research-only outcome summaries, never broker outcomes.
+
+    The sole writer consumes the in-process CSV research result. It stores no
+    raw CSV, prices, screenshots, account information or directional signals.
+    Digest is a reproducibility identifier, NOT source authentication. There is
+    intentionally no writer for VERIFIED_BROKER_OUTCOME or screenshot wins.
+    """
+    CATEGORIES = frozenset(('VERIFIED_BROKER_OUTCOME', 'UNVERIFIED_OBSERVATION',
+                            'HYPOTHETICAL_BACKTEST', 'UNKNOWN_OUTCOME'))
+
+    def __init__(self, path):
+        self.path = _private_file(path)
+        self.lock = threading.Lock()
+        with closing(self._connect()) as db, db:
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version > 1:
+                raise ValueError('unsupported outcome database version')
+            if version == 0:
+                if db.execute("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall():
+                    raise ValueError('unrecognized outcome database')
+                db.execute('CREATE TABLE research_outcomes (id INTEGER PRIMARY KEY, record_key TEXT NOT NULL UNIQUE, '
+                           'recorded_at REAL NOT NULL, input_digest TEXT NOT NULL, asset TEXT NOT NULL, market_type TEXT NOT NULL, '
+                           'period_seconds INTEGER NOT NULL, fold_index INTEGER NOT NULL, test_start INTEGER NOT NULL, '
+                           'test_end INTEGER NOT NULL, correct INTEGER NOT NULL, incorrect INTEGER NOT NULL, draw INTEGER NOT NULL, '
+                           'record_digest TEXT NOT NULL)')
+                db.execute('PRAGMA user_version = 1')
+            cols = db.execute('PRAGMA table_info(research_outcomes)').fetchall()
+            expected = [('id','INTEGER',0,1), ('record_key','TEXT',1,0), ('recorded_at','REAL',1,0),
+                        ('input_digest','TEXT',1,0), ('asset','TEXT',1,0), ('market_type','TEXT',1,0),
+                        ('period_seconds','INTEGER',1,0), ('fold_index','INTEGER',1,0), ('test_start','INTEGER',1,0),
+                        ('test_end','INTEGER',1,0), ('correct','INTEGER',1,0), ('incorrect','INTEGER',1,0), ('draw','INTEGER',1,0), ('record_digest','TEXT',1,0)]
+            objects = db.execute("SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+            if objects != [('table','research_outcomes')] or [(r[1],r[2],r[3],r[5]) for r in cols] != expected:
+                raise ValueError('unexpected outcome database schema')
+            indexes = db.execute('PRAGMA index_list(research_outcomes)').fetchall()
+            unique = [tuple(row[2] for row in db.execute('PRAGMA index_info("' + i[1].replace('"','""') + '")'))
+                      for i in indexes if i[2] == 1]
+            if ('record_key',) not in unique:
+                raise ValueError('missing outcome uniqueness constraint')
+
+    def _connect(self):
+        return sqlite3.connect(self.path, timeout=2)
+
+    @staticmethod
+    def _digest(fields):
+        import hashlib
+        import json
+        return hashlib.sha256(json.dumps(fields, ensure_ascii=True, separators=(',', ':'), allow_nan=False).encode('ascii')).hexdigest()
+
+    def record_research(self, report, now):
+        import hashlib
+        import json
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0 or not isinstance(report, dict):
+            raise ValueError('invalid outcome time or report')
+        digest, asset, market = report.get('input_utf8_sha256'), report.get('asset_claim'), report.get('market_type_claim')
+        period, walk = report.get('timeframe_seconds'), report.get('candle_walk_forward')
+        if (report.get('engine_version') != 'candle-research-0.1' or report.get('signal') != 'BLOCK' or report.get('source_status') != 'UNVERIFIED_IMPORT' or
+            report.get('research_only') is not True or not isinstance(digest, str) or re.fullmatch(r'[0-9a-f]{64}', digest) is None or
+            not isinstance(asset, str) or re.fullmatch(r'[A-Z]{3}/[A-Z]{3,4}', asset) is None or
+            market not in ('NORMAL', 'OTC') or report.get('engine_id') != ('REAL_RESEARCH' if market == 'NORMAL' else 'OTC_RESEARCH') or
+            type(period) is not int or not 1 <= period <= 86400 or not isinstance(walk, dict) or
+            not isinstance(walk.get('folds'), list) or len(walk['folds']) > 200):
+            raise ValueError('invalid research outcome')
+        rows = []
+        for index, fold in enumerate(walk['folds']):
+            if not isinstance(fold, dict) or not isinstance(fold.get('test_hypothetical'), dict):
+                raise ValueError('invalid research fold')
+            interval, counts = fold.get('test_record_indices'), fold['test_hypothetical']
+            if (not isinstance(interval, list) or len(interval) != 2 or
+                any(type(x) is not int or not 0 <= x < 2000 for x in interval) or interval[1] < interval[0] or
+                any(type(counts.get(k)) is not int or not 0 <= counts[k] <= 2000 for k in ('eligible','correct','incorrect','draw')) or
+                counts['correct'] + counts['incorrect'] + counts['draw'] != counts['eligible'] or
+                counts['eligible'] > interval[1] - interval[0] + 1):
+                raise ValueError('invalid outcome counts')
+            # Include method version and fold bounds: no collisions across engines/markets.
+            fold_hash = hashlib.sha256(json.dumps(fold, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
+            identity = f'candle-walk-forward-v1|{digest}|{asset}|{market}|{period}|{index}|{fold_hash}'
+            key = hashlib.sha256(identity.encode('ascii')).hexdigest()
+            row = (key, float(now), digest, asset, market, period, index, *interval,
+                   counts['correct'], counts['incorrect'], counts['draw'])
+            rows.append((*row, self._digest(row)))
+        with self.lock, closing(self._connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            db.executemany('INSERT OR IGNORE INTO research_outcomes(record_key,recorded_at,input_digest,asset,market_type,'
+                           'period_seconds,fold_index,test_start,test_end,correct,incorrect,draw,record_digest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', rows)
+            db.execute('DELETE FROM research_outcomes WHERE recorded_at < ?', (now - MAX_AGE,))
+            db.execute('DELETE FROM research_outcomes WHERE id NOT IN (SELECT id FROM research_outcomes ORDER BY id DESC LIMIT ?)', (MAX_RECORDS,))
+        return len(rows)
+
+    def recent(self, limit=30, category=None):
+        if type(limit) is not int or not 1 <= limit <= 100 or (category is not None and category not in self.CATEGORIES):
+            raise ValueError('invalid outcome filter')
+        if category is not None and category != 'HYPOTHETICAL_BACKTEST':
+            return []  # No authenticated broker or observational outcome producer exists.
+        with self.lock, closing(self._connect()) as db:
+            rows = db.execute('SELECT record_key,recorded_at,input_digest,asset,market_type,period_seconds,fold_index,test_start,test_end,correct,incorrect,draw,record_digest '
+                              'FROM research_outcomes WHERE recorded_at >= ? ORDER BY id DESC LIMIT ?', (time.time() - MAX_AGE, limit)).fetchall()
+        fields = ('recorded_at','input_sha256','asset_claim','market_type_claim','period_seconds','fold_index','test_start','test_end','correct','incorrect','draw')
+        result = []
+        for row in rows:
+            key, stamp, digest, asset, market, period, fold, start, end, correct, incorrect, draw, checksum = row
+            if (not isinstance(key, str) or re.fullmatch(r'[0-9a-f]{64}', key) is None or
+                type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0 or
+                not isinstance(digest, str) or re.fullmatch(r'[0-9a-f]{64}', digest) is None or
+                not isinstance(asset, str) or re.fullmatch(r'[A-Z]{3}/[A-Z]{3,4}', asset) is None or
+                market not in ('NORMAL', 'OTC') or type(period) is not int or not 1 <= period <= 86400 or
+                any(type(v) is not int or not 0 <= v < 2000 for v in (fold,start,end,correct,incorrect,draw)) or
+                end < start or correct + incorrect + draw > end - start + 1 or
+                not isinstance(checksum, str) or checksum != self._digest(row[:-1])):
+                raise ValueError('corrupt research outcome')
+            result.append({**dict(zip(fields, row[1:-1])), 'classification':'HYPOTHETICAL_BACKTEST',
+                           'source_identity':'USER_CSV_UNVERIFIED', 'verification':'NOT_AUTHENTICATED',
+                           'integrity':'LOCAL_CHECKSUM_NOT_AUTHENTICATION', 'method':'candle-walk-forward-v1', 'broker_outcome':False})
+        return result
