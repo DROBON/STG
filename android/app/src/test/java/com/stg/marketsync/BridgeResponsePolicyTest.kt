@@ -24,6 +24,16 @@ class BridgeResponsePolicyTest {
         assertEquals("Evidence unavailable or unverified", BridgeResponsePolicy.waitReason("CALL\nverified"))
         assertEquals("Evidence unavailable or unverified", BridgeResponsePolicy.waitReason(null))
     }
+    @Test fun screenMetadataContractIsBoundedAndCannotClaimVerification() {
+        val id = "a".repeat(32)
+        assertTrue(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 4, "OCR_ESTIMATE"))
+        assertFalse(BridgeResponsePolicy.screenMetadataAllowed("bad", 1, 5, 1000, "PARTIAL", 4, "OCR_ESTIMATE"))
+        assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 0, 5, 1000, "PARTIAL", 4, "OCR_ESTIMATE"))
+        assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 0, 1000, "PARTIAL", 4, "OCR_ESTIMATE"))
+        assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "VERIFIED", 4, "OCR_ESTIMATE"))
+        assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 129, "OCR_ESTIMATE"))
+        assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 4, "VERIFIED"))
+    }
     @Test fun sourceDoesNotRenderControlCharacters() {
         assertEquals("ExternalFeed", BridgeResponsePolicy.safeSource("External\nFeed"))
         assertEquals(80, BridgeResponsePolicy.safeSource("a".repeat(120)).length)

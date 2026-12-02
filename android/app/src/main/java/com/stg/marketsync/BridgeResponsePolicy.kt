@@ -11,4 +11,11 @@ object BridgeResponsePolicy {
         "MARKET UNKNOWN OR STALE" -> "Market unknown or stale"
         else -> "Evidence unavailable or unverified"
     }
+    fun screenMetadataAllowed(instance: String, revision: Long, frameId: Long, observedAt: Long,
+                              geometry: String, candidates: Int, ocr: String): Boolean =
+        instance.matches(Regex("[0-9a-f]{32}")) && revision in 1..9007199254740992L &&
+            frameId in 1..9007199254740992L && observedAt in 1..9007199254740992L && candidates in 0..128 &&
+            geometry in setOf("PARTIAL", "MISSING", "INVALID", "BLANK_FRAME", "UNCHANGED_UNVERIFIED") &&
+            ocr in setOf("DISABLED", "NOT_SAMPLED", "OCR_ESTIMATE", "OCR_UNKNOWN", "OCR_FAILED")
+
 }

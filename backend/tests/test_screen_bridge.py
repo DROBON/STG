@@ -1,0 +1,89 @@
+"""Actual bridge contract exercised with synthetic frame metadata, not a device."""
+import datetime as dt
+import threading
+import unittest
+from backend.local_bridge import State
+
+
+def event(t, asset='EUR/USD', market='NORMAL'):
+    return {'timestamp':dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat(), 'asset':asset,
+            'market_type':market, 'status':'DETECTED', 'source':'ACCESSIBILITY', 'confidence':0.0,
+            'quotex_foreground':True}
+
+
+def start(state, t):
+    status = state.status(t)
+    return state.start_screen({'instance':status['observation_instance'], 'revision':status['observation_revision']}, t)['lease']
+
+
+def frame(lease, i, t, **kwargs):
+    return {'lease':lease, 'frame_id':i, 'observed_at_ms':int(t * 1000), 'geometry_status':'PARTIAL',
+            'candidates':1, 'ocr_status':'OCR_ESTIMATE', **kwargs}
+
+
+class ScreenBridgeTests(unittest.TestCase):
+    def setUp(self):
+        self.s = State(); self.now = 1700000000.0
+        self.s.update(event(self.now), self.now)
+
+    def test_frame_reaches_real_gate_evaluation_but_never_verifies(self):
+        lease = start(self.s, self.now)
+        result = self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        self.assertEqual(result['signal'], 'WAIT')
+        self.assertEqual(result['screen_diagnostic']['classification'], 'CLIENT_CLAIM')
+        self.assertEqual(result['screen_diagnostic']['candle_closure'], 'UNKNOWN')
+        gates = {g['id']:g for g in result['gate_evaluation']['gates']}
+        self.assertEqual(len(gates), 28)
+        self.assertEqual(gates['SCREEN_CURRENT']['status'], 'UNKNOWN')
+        self.assertEqual(gates['EXTRACTION_QUALITY']['status'], 'UNKNOWN')
+        self.assertEqual(gates['SCREEN_CURRENT']['provenance']['status'], 'CLIENT_CLAIM')
+        self.assertTrue(all(g['status'] == 'UNKNOWN' for g in gates.values()))
+        self.assertEqual(self.s.status(self.now + 7)['screen_diagnostic']['status'], 'UNAVAILABLE')
+        self.assertEqual(self.s.status(self.now + 7)['signal'], 'WAIT')
+
+    def test_replay_stale_switch_and_cross_instance_fail_closed(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
+        lease = start(self.s, self.now)
+        self.s.update(event(self.now + 1, market='OTC'), self.now + 1)
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
+        other = State(); other.update(event(self.now + 1, market='OTC'), self.now + 1)
+        status = self.s.status(self.now + 1)
+        with self.assertRaises(ValueError): other.start_screen({'instance':status['observation_instance'], 'revision':status['observation_revision']}, self.now + 1)
+        lease = start(self.s, self.now + 1)
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 1, self.now + 1), self.now + 8)
+
+    def test_lease_restart_cannot_replay_a_previous_frame_or_precede_header(self):
+        lease = start(self.s, self.now)
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 1, self.now - 1), self.now)
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        lease = start(self.s, self.now)
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        lease = start(self.s, self.now + 1)
+        self.assertEqual(self.s.screen_frame(frame(lease, 1, self.now + 1), self.now + 1)['signal'], 'WAIT')
+
+    def test_concurrent_refresh_invalidates_frame_and_stop(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        self.s.stop_screen({'lease':lease})
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
+        lease = start(self.s, self.now)
+        done = threading.Event(); result = []
+        def delayed():
+            done.wait(2)
+            try: self.s.screen_frame(frame(lease, 3, self.now + 1), self.now + 1); result.append('accepted')
+            except ValueError: result.append('rejected')
+        thread = threading.Thread(target=delayed); thread.start()
+        self.s.update(event(self.now + 1), self.now + 1); done.set(); thread.join(2)
+        self.assertFalse(thread.is_alive()); self.assertEqual(result, ['rejected'])
+        self.assertEqual(self.s.status(self.now + 1)['signal'], 'WAIT')
+
+    def test_malformed_and_forged_values_rejected(self):
+        lease = start(self.s, self.now)
+        for bad in ({'ocr_text':'1.2'}, {'candidates':129}, {'frame_id':True}, {'observed_at_ms':True},
+                    {'geometry_status':'VERIFIED'}, {'ocr_status':'VERIFIED'}, {'verified':True}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 1, self.now, **bad), self.now)
+        self.assertEqual(self.s.status(self.now)['screen_diagnostic']['status'], 'UNAVAILABLE')

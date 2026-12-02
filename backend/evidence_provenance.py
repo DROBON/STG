@@ -130,7 +130,7 @@ class LiveEvidenceLedger:
                                asset, market_type, generation, revision, 'SCHEMA_CHECKED_UNVERIFIED')
             self.reason = 'CLIENT_CLAIM'
 
-    def evaluate(self, *, now, generation, revision):
+    def evaluate(self, *, now, generation, revision, screen_claim=None):
         if type(now) not in (int, float) or not math.isfinite(now):
             raise ValueError('invalid evidence evaluation time')
         with self.lock:
@@ -162,13 +162,27 @@ class LiveEvidenceLedger:
                                                       market_type=claim.market_type, generation=generation, revision=revision)
                     if result != 'CLIENT_CLAIM_NOT_VERIFIED':
                         del evidence[gate_id]
-            report = evaluate_gates(evidence, now, {'max_evidence_age_seconds': self.ttl})
+            if screen_claim is not None:
+                # Supplied only by State after its lease/revision/freshness checks.
+                # A local token cannot authenticate an Android frame or broker.
+                evidence['SCREEN_CURRENT'] = Evidence({'frame_id': screen_claim['frame_id'],
+                    'foreground': True, 'time': screen_claim['observed_at']}, screen_claim['observed_at'],
+                    'UNVERIFIED', 'SCREEN', screen_claim['frame_id'])
+                evidence['EXTRACTION_QUALITY'] = Evidence({'classification':'SCREEN_ESTIMATED'},
+                    screen_claim['observed_at'], 'UNVERIFIED', 'SCREEN_ESTIMATED', screen_claim['frame_id'])
+            report = evaluate_gates(evidence, now, {'max_evidence_age_seconds': self.ttl, 'max_age_seconds': 6})
             for gate in report['gates']:
-                gate_provenance = dict(provenance) if provenance is not None and gate['id'] in evidence else None
-                gate['provenance'] = gate_provenance
-                gate['provenance_validation'] = validate_live_provenance(
+                is_screen = screen_claim is not None and gate['id'] in ('SCREEN_CURRENT', 'EXTRACTION_QUALITY')
+                gate_provenance = dict(provenance) if provenance is not None and gate['id'] in evidence and not is_screen else None
+                gate['provenance'] = ({'status':'CLIENT_CLAIM', 'source_identity':'LOCAL_CLIENT_UNVERIFIED',
+                    'source_type':'SCREEN_DIAGNOSTIC_CLAIM', 'verification_method':'SCHEMA_ONLY_NO_SOURCE_VERIFICATION',
+                    'integrity':'NOT_AUTHENTICATED', 'frame_id':screen_claim['frame_id'],
+                    'observed_at':screen_claim['observed_at'], 'acquired_at':screen_claim['acquired_at'],
+                    'expires_at':screen_claim['expires_at'], 'generation':generation, 'revision':revision,
+                    'timeframe_seconds':None, 'validation':'SCHEMA_CHECKED_UNVERIFIED'} if is_screen else gate_provenance)
+                gate['provenance_validation'] = ('CLIENT_CLAIM_NOT_VERIFIED' if is_screen else validate_live_provenance(
                     gate['id'], gate_provenance, now=now, asset=claim.asset if claim else '',
-                    market_type=claim.market_type if claim else 'UNKNOWN', generation=generation, revision=revision)
+                    market_type=claim.market_type if claim else 'UNKNOWN', generation=generation, revision=revision))
             report['provenance_status'] = reason
             # There is no frame, source verifier, trusted policy or final rescan.
             report['decision'] = 'WAIT'

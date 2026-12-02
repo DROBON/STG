@@ -81,8 +81,12 @@ object BackendBridge {
                         // Compare-and-set closes the gap between a UI market change and submit().
                         val backendStatus = if (waitOnly) "WAIT · ${BridgeResponsePolicy.waitReason(state?.optString("reason"))}"
                             else "INVALID BACKEND RESPONSE"
+                        val instance = state?.optString("observation_instance", "") ?: ""
+                        val revision = state?.optLong("observation_revision", -1) ?: -1
+                        val validIdentity = waitOnly && instance.matches(Regex("[0-9a-f]{32}")) && revision in 1..9007199254740992L
                         MarketState.updateIfCurrent(item.state, local.copy(backend = backendStatus,
-                            dataSource = source, dataStatus = dataState))
+                            dataSource = source, dataStatus = dataState,
+                            bridgeInstance = if (validIdentity) instance else "", bridgeRevision = if (validIdentity) revision else -1))
                     }
                 }
             } catch (_: Exception) {
@@ -92,4 +96,115 @@ object BackendBridge {
             } finally { conn?.disconnect() }
         }
     }
+
+    // Opt-in frame metadata only. Never enqueue pixels, OCR text, scale or prices.
+    private data class ScreenWork(val epoch: Long, val market: VersionedState.Capture<MarketState.Snapshot>,
+        val frameId: Long, val observedAt: Long, val geometry: String, val candidates: Int, val ocr: String,
+        val result: (String) -> Unit)
+    private data class ScreenLease(val config: BridgeConfig.Connection, val instance: String, val revision: Long, val id: String)
+    private val screenExecutor = Executors.newSingleThreadExecutor()
+    private var screenEnabled = false
+    private var screenEpoch = 0L
+    private var screenRunning = false
+    private var screenPending: ScreenWork? = null
+    private var screenLease: ScreenLease? = null
+    private var screenConnection: HttpsURLConnection? = null
+
+    @Synchronized fun enableScreenDiagnostics() {
+        screenEpoch += 1; screenEnabled = true; screenPending = null; screenLease = null
+    }
+
+    @Synchronized fun disableScreenDiagnostics() {
+        screenEnabled = false; screenEpoch += 1; screenPending = null
+        screenConnection?.disconnect()
+        val old = screenLease; screenLease = null
+        if (old != null) screenExecutor.execute { try { screenRequest(old.config, "/api/screen/stop", JSONObject().put("lease", old.id), null) } catch (_: Exception) {} }
+    }
+
+    @Synchronized fun submitScreenDiagnostics(context: Context, market: VersionedState.Capture<MarketState.Snapshot>,
+        frameId: Long, observedAt: Long, geometry: String, candidates: Int, ocr: String, result: (String) -> Unit) {
+        val snapshot = market.value
+        if (!screenEnabled || !BridgeResponsePolicy.screenMetadataAllowed(snapshot.bridgeInstance, snapshot.bridgeRevision,
+                frameId, observedAt, geometry, candidates, ocr)) return
+        screenPending = ScreenWork(screenEpoch, market, frameId, observedAt, geometry, candidates, ocr, result)
+        if (!screenRunning) {
+            screenRunning = true
+            screenExecutor.execute { drainScreen(context.applicationContext) }
+        }
+    }
+
+    private fun currentScreen(work: ScreenWork): Boolean {
+        if (synchronized(this) { !screenEnabled || screenEpoch != work.epoch }) return false
+        var current = false
+        MarketState.ifCurrent(work.market) { current = true }
+        return current && System.currentTimeMillis() - work.observedAt in 0L..5000L
+    }
+
+    private fun drainScreen(context: Context) {
+        while (true) {
+            val work = synchronized(this) {
+                val next = screenPending; screenPending = null
+                if (next == null) screenRunning = false
+                next
+            } ?: return
+            if (!currentScreen(work)) continue
+            try {
+                val config = BridgeConfig.connection(context) ?: error("No local bridge")
+                // Prevent screen-derived metadata being sent to a remote URL even if configured.
+                require(java.net.URI(config.endpoint).host == "127.0.0.1" && LocalTls.valid(config.endpoint, config.certificatePin))
+                val snapshot = work.market.value
+                var lease = synchronized(this) { screenLease }
+                if (lease == null || lease.config != config || lease.instance != snapshot.bridgeInstance || lease.revision != snapshot.bridgeRevision) {
+                    val response = screenRequest(config, "/api/screen/start", JSONObject().put("instance", snapshot.bridgeInstance)
+                        .put("revision", snapshot.bridgeRevision), work.epoch)
+                    val id = response.optString("lease", "")
+                    require(response.optString("state") == "WAIT" && id.matches(Regex("[0-9a-f]{32}")))
+                    lease = ScreenLease(config, snapshot.bridgeInstance, snapshot.bridgeRevision, id)
+                    if (!currentScreen(work)) {
+                        try { screenRequest(config, "/api/screen/stop", JSONObject().put("lease", id), null) } catch (_: Exception) {}
+                        continue
+                    }
+                    synchronized(this) { if (screenEnabled && screenEpoch == work.epoch) screenLease = lease }
+                }
+                val chosenLease = lease ?: error("Screen lease unavailable")
+                val body = JSONObject().put("lease", chosenLease.id).put("frame_id", work.frameId).put("observed_at_ms", work.observedAt)
+                    .put("geometry_status", work.geometry).put("candidates", work.candidates).put("ocr_status", work.ocr)
+                val response = screenRequest(config, "/api/screen/frame", body, work.epoch).optJSONObject("status") ?: error("Missing status")
+                val diagnostic = response.optJSONObject("screen_diagnostic") ?: error("Missing diagnostic")
+                require(BridgeResponsePolicy.isWait(response.optString("state"), response.optString("signal")) &&
+                    response.optString("observation_instance") == snapshot.bridgeInstance &&
+                    response.optLong("observation_revision", -1) == snapshot.bridgeRevision &&
+                    diagnostic.optLong("frame_id", -1) == work.frameId && diagnostic.optString("classification") == "CLIENT_CLAIM")
+                if (currentScreen(work)) work.result("Backend WAIT: screen metadata is an unverified client claim; candle time, scale and closure unknown.")
+            } catch (_: Exception) {
+                synchronized(this) { if (screenEpoch == work.epoch) screenLease = null }
+                if (currentScreen(work)) work.result("Backend screen diagnostic unavailable; WAIT. Retry on a later frame.")
+            }
+        }
+    }
+
+    private fun screenRequest(config: BridgeConfig.Connection, path: String, body: JSONObject, epoch: Long?): JSONObject {
+        require(java.net.URI(config.endpoint).host == "127.0.0.1" && LocalTls.valid(config.endpoint, config.certificatePin))
+        val connection = URL(config.endpoint + path).openConnection() as HttpsURLConnection
+        try {
+            synchronized(this) {
+                if (epoch != null && (!screenEnabled || screenEpoch != epoch)) error("Screen session cancelled")
+                if (epoch != null) screenConnection = connection
+            }
+            connection.sslSocketFactory = LocalTls.socketFactory(config.certificatePin)
+            connection.instanceFollowRedirects = false; connection.connectTimeout = 3000; connection.readTimeout = 6000
+            connection.requestMethod = "POST"; connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("X-Local-Token", config.token)
+            val bytes = body.toString().toByteArray(Charsets.UTF_8)
+            require(bytes.size <= 2048)
+            connection.outputStream.use { it.write(bytes) }
+            if (connection.responseCode !in 200..299 || connection.contentLengthLong > BoundedResponse.MAX_BYTES) error("Bridge unavailable")
+            return JSONObject(connection.inputStream.use { BoundedResponse.readUtf8(it) })
+        } finally {
+            synchronized(this) { if (screenConnection === connection) screenConnection = null }
+            connection.disconnect()
+        }
+    }
+
 }

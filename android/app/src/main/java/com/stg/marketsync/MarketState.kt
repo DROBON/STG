@@ -7,7 +7,8 @@ import android.os.Looper
 object MarketState {
     data class Snapshot(val pair: String = "", val type: String = "UNKNOWN", val detection: String = "MARKET UNKNOWN",
         val timestamp: Long = 0, val backend: String = "NOT CONNECTED",
-        val dataSource: String = "", val dataStatus: String = "UNAVAILABLE")
+        val dataSource: String = "", val dataStatus: String = "UNAVAILABLE",
+        val bridgeInstance: String = "", val bridgeRevision: Long = -1)
     private val state = VersionedState(Snapshot())
     val current: Snapshot get() = state.capture().value
     private val listeners = mutableSetOf<(Snapshot) -> Unit>()

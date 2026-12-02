@@ -44,6 +44,8 @@ class ScreenCaptureService : Service() {
     private var crop = floatArrayOf(0f, 0f, 1f, 1f)
     private var bull = 0; private var bear = 0
     private var allowOtc = false
+    private var sendDiagnostics = false
+    private var lastDiagnosticSent = 0L // Main thread; metadata transport is separately opted in.
     private var ocrCrop: FloatArray? = null
     private var ocr: LocalTextOcr? = null // Worker only.
     private var ocrFailed = false
@@ -99,6 +101,7 @@ class ScreenCaptureService : Service() {
             START -> startCapture(intent)
             PAUSE -> if (active && !paused) {
                 generation++; paused = true; estimateInputs = null
+                BackendBridge.disableScreenDiagnostics()
                 workerHandler.post { diagnosticRescan.reset() }
                 display?.setSurface(null)
                 reader?.setOnImageAvailableListener(null, null); reader?.close(); reader = null
@@ -106,7 +109,8 @@ class ScreenCaptureService : Service() {
             }
             RESUME -> if (active && paused) {
                 try {
-                    generation++; paused = false; lastFrame = SystemClock.elapsedRealtime()
+                    generation++; paused = false; lastFrame = SystemClock.elapsedRealtime(); lastDiagnosticSent = 0L
+                    if (sendDiagnostics) BackendBridge.enableScreenDiagnostics()
                     val next = createReader(); reader = next
                     display?.setSurface(next.surface) ?: error("Display unavailable")
                     ScreenObservationState.set(ScreenObservationState.Snapshot("RESYNC_REQUIRED", "Waiting for a fresh frame; all prior observations discarded"))
@@ -135,6 +139,11 @@ class ScreenCaptureService : Service() {
             require(area[0] < area[2] && area[1] < area[3])
             crop = area.copyOf(); bull = intent.getIntExtra("bull", 0); bear = intent.getIntExtra("bear", 0)
             allowOtc = intent.getBooleanExtra("allow_otc", false)
+            sendDiagnostics = intent.getBooleanExtra("send_diagnostics", false)
+            if (sendDiagnostics) {
+                val connection = BridgeConfig.connection(this) ?: error("Local bridge unavailable")
+                require(java.net.URI(connection.endpoint).host == "127.0.0.1" && LocalTls.valid(connection.endpoint, connection.certificatePin))
+            }
             estimateInputs = intent.getStringArrayExtra("scale")?.also { s ->
                 require(s.size == 4 && s[0].toInt() in 0..99 && s[2].toInt() in 1..100 && s[0].toInt() < s[2].toInt())
                 require(s[1].matches(Regex("[0-9]{1,12}(\\.[0-9]{1,12})?")) && s[3].matches(Regex("[0-9]{1,12}(\\.[0-9]{1,12})?")))
@@ -155,7 +164,8 @@ class ScreenCaptureService : Service() {
             val r = createReader(); reader = r
             display = p.createVirtualDisplay("STG user observation", width, height, density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, main) ?: error("Display unavailable")
-            active = true; paused = false; lastFrame = SystemClock.elapsedRealtime()
+            active = true; paused = false; lastFrame = SystemClock.elapsedRealtime(); lastDiagnosticSent = 0L
+            if (sendDiagnostics) BackendBridge.enableScreenDiagnostics()
             ScreenObservationState.set(ScreenObservationState.Snapshot("STARTING", "Waiting for screen frames; no verified market data"))
             main.postDelayed(watchdog, 2000)
         } catch (_: Exception) { fail("INTERRUPTED", "Capture could not start; fresh consent required") }
@@ -267,10 +277,11 @@ class ScreenCaptureService : Service() {
                     val newest = result.shapes.lastOrNull()
                     val geometry = if (newest == null) "No candidate" else "Last color=${newest.direction}, range=${newest.bottom - newest.top + 1}px, body=${newest.bodyBottom - newest.bodyTop + 1}px, upper=${newest.bodyTop - newest.top}px, lower=${newest.bottom - newest.bodyBottom}px, clipped=${newest.clipped}, completion=${newest.completion}"
                     val unchanged = health.state == "UNCHANGED_UNVERIFIED"
+                    val metadataOcr = if (ocrCrop == null) "DISABLED" else if (ocrFailed) "OCR_FAILED" else ocrResult?.status ?: "NOT_SAMPLED"
                     val snapshot = if (unchanged) ScreenObservationState.Snapshot("UNCHANGED_UNVERIFIED",
-                        "Sampled crop unchanged for ${health.unchangedForMs} ms; feed freshness unknown, candidates cleared. A static market is not proof of a stalled feed.", System.currentTimeMillis())
+                        "Sampled crop unchanged for ${health.unchangedForMs} ms; feed freshness unknown, candidates cleared. A static market is not proof of a stalled feed.", observedAt, 0, currentFrameId, metadataOcr)
                     else ScreenObservationState.Snapshot(result.status,
-                        "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size)
+                        "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
                     main.post { publishFrame(market, rev, now, snapshot) }
                 }
             } catch (_: Exception) { main.post { if (active && generation == rev) fail("INTERRUPTED", "Frame processing failed") } }
@@ -291,6 +302,17 @@ class ScreenCaptureService : Service() {
                 published = true
             }
         }
+        if (published && sendDiagnostics && snapshot.frameId > 0 && acquiredAt - lastDiagnosticSent >= 4000L) {
+            lastDiagnosticSent = acquiredAt
+            BackendBridge.submitScreenDiagnostics(this, market, snapshot.frameId, snapshot.observedAt,
+                snapshot.status, snapshot.candidates, snapshot.ocrStatus) { message ->
+                main.post {
+                    if (active && !paused && generation == rev && ScreenObservationState.current.frameId == snapshot.frameId) {
+                        MarketState.ifCurrent(market) { ScreenObservationState.set(snapshot.copy(detail = snapshot.detail + " " + message)) }
+                    }
+                }
+            }
+        }
         if (!published) {
             workerHandler.post { diagnosticRescan.reset() }
             if (active && !paused && generation == rev)
@@ -299,6 +321,7 @@ class ScreenCaptureService : Service() {
     }
     private fun fail(status: String, detail: String) {
         generation++; paused = true; finalStatus = status; finalDetail = detail
+        BackendBridge.disableScreenDiagnostics()
         ScreenObservationState.set(ScreenObservationState.Snapshot(status, detail))
         stopSelf()
     }
@@ -308,6 +331,7 @@ class ScreenCaptureService : Service() {
     }
     override fun onDestroy() {
         generation++; active = false; paused = true; main.removeCallbacks(watchdog)
+        BackendBridge.disableScreenDiagnostics()
         MarketState.unsubscribe(marketListener)
         reader?.setOnImageAvailableListener(null, null); display?.release(); display = null
         reader?.close(); reader = null

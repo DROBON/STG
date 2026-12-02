@@ -21,7 +21,7 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
     private data class CaptureConfig(val crop: FloatArray, val bull: Int, val bear: Int, val allowOtc: Boolean,
-                                     val ocrCrop: FloatArray?, val scale: Array<String>?)
+                                     val ocrCrop: FloatArray?, val scale: Array<String>?, val sendDiagnostics: Boolean)
     private var pendingCapture: CaptureConfig? = null // Never persist or reuse the Android permission result.
     private var scanView: TextView? = null
     private var compatibilityView: TextView? = null
@@ -52,7 +52,8 @@ class MainActivity : Activity() {
             startForegroundService(Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.START)
                 .putExtra("result", resultCode).putExtra("data", data).putExtra("crop", config.crop)
                 .putExtra("bull", config.bull).putExtra("bear", config.bear).putExtra("allow_otc", config.allowOtc)
-                .putExtra("ocr_crop", config.ocrCrop).putExtra("scale", config.scale))
+                .putExtra("ocr_crop", config.ocrCrop).putExtra("scale", config.scale)
+                .putExtra("send_diagnostics", config.sendDiagnostics))
         } catch (_: RuntimeException) { ScreenObservationState.set(ScreenObservationState.Snapshot("INTERRUPTED", "Cannot start capture service; request permission again")) }
     }
     private fun captureCommand(action: String) {
@@ -102,6 +103,10 @@ class MainActivity : Activity() {
         column.addView(TextView(this).apply { text = "Optional ML Kit OCR runs on-device on your selected crop. Google states images and OCR output are not sent to Google, but the SDK may send device/app details and usage/performance metrics to Google and may contact its servers. Enable only if you consent to those metrics. Select a price-label region, never passwords, OTPs or credentials. OCR is not broker verification." })
         val allowOcr = CheckBox(this).apply { text = "I consent to ML Kit metrics and opt in to local OCR for this session" }
         column.addView(allowOcr)
+        val sendDiagnostics = CheckBox(this).apply {
+            text = "Send unverified frame ID, time, candidate count and OCR/geometry status to the pinned same-phone bridge for this session. No pixels, OCR text or prices are sent."
+        }
+        column.addView(sendDiagnostics)
         val ocrArea = field("OCR crop within chart: left,top,right,bottom percent")
         column.addView(TextView(this).apply { text = "Optional one-frame screen-estimated OHLC: supply two manually read prices and their vertical positions inside the chart crop. Linear-scale assumption, colors and coordinates are unverified; zoom/scroll/price scaling can invalidate them immediately. No timestamp, closed-candle proof or trading use. No values are sent to the bridge." })
         val allowEstimate = CheckBox(this).apply { text = "Enable a single unverified pixel price estimate for this session" }
@@ -133,7 +138,11 @@ class MainActivity : Activity() {
                     require(java.math.BigDecimal(p) > java.math.BigDecimal(q) && java.math.BigDecimal(q).signum() > 0)
                     arrayOf(a.toString(), p, z.toString(), q)
                 } else null
-                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, allowOtc.isChecked, ocrCoords, scale)
+                if (sendDiagnostics.isChecked) {
+                    val connection = BridgeConfig.connection(this) ?: error("Configure the local bridge first")
+                    require(java.net.URI(connection.endpoint).host == "127.0.0.1" && LocalTls.valid(connection.endpoint, connection.certificatePin))
+                }
+                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, allowOtc.isChecked, ocrCoords, scale, sendDiagnostics.isChecked)
                 val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 @Suppress("DEPRECATION")
                 startActivityForResult(manager.createScreenCaptureIntent(), 42)

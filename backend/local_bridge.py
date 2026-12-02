@@ -63,6 +63,8 @@ class State:
         self._instance = secrets.token_hex(16)  # Old jobs cannot match a replacement State.
         self.history = history
         self.history_error = False
+        self.screen_lease = None  # In-memory, revocable, client-claimed metadata only.
+        self.screen_last_at = None  # Across lease restarts for the same observation revision.
 
     def update(self, event, now=None):
         now = time.time() if now is None else now
@@ -113,6 +115,8 @@ class State:
             self.event = {'asset': asset, 'market_type': market_type, 'timestamp': timestamp,
                           'scan_status': scan_status, 'confidence': confidence if recognized else 0.0}
             self.observation_revision += 1
+            self.screen_lease = None  # Every accepted header observation revokes prior frames.
+            self.screen_last_at = None
             self.evidence_ledger.record_client_claim(claimed_at=timestamp, acquired_at=now, asset=asset,
                                                      market_type=market_type, generation=self.generation,
                                                      revision=self.observation_revision)
@@ -123,6 +127,66 @@ class State:
                 except (sqlite3.Error, OSError):
                     self.history_error = True  # No raw exception or sensitive input is logged.
             return self._status(now)
+
+    def start_screen(self, request, now=None):
+        """Issue a short-lived lease for metadata, never a trusted frame source."""
+        now = time.time() if now is None else now
+        if (not isinstance(request, dict) or set(request) != {'instance','revision'} or
+                not isinstance(request['instance'], str) or type(request['revision']) is not int):
+            raise ValueError('invalid screen start')
+        with self.lock:
+            event = self.event
+            if (request['instance'] != self._instance or request['revision'] != self.observation_revision or
+                    event is None or not event['asset'] or not 0 <= now - event['timestamp'] <= TTL or
+                    self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision)['provenance_status'] != 'CLIENT_CLAIM'):
+                raise ValueError('market observation unavailable or changed')
+            self.screen_lease = {'id':secrets.token_hex(16), 'revision':self.observation_revision,
+                                 'generation':self.generation, 'asset':event['asset'], 'market_type':event['market_type'],
+                                 'expires_at':min(now + TTL, event['timestamp'] + TTL), 'last_id':0, 'last_at':None, 'frame':None}
+            return {'lease':self.screen_lease['id'], 'expires_at':self.screen_lease['expires_at'], 'state':'WAIT'}
+
+    def screen_frame(self, request, now=None):
+        now = time.time() if now is None else now
+        keys = {'lease','frame_id','observed_at_ms','geometry_status','candidates','ocr_status'}
+        if (not isinstance(request, dict) or set(request) != keys or
+                not isinstance(request['lease'], str) or re.fullmatch(r'[0-9a-f]{32}', request['lease']) is None or
+                type(request['frame_id']) is not int or not 1 <= request['frame_id'] <= 2**53 or
+                type(request['observed_at_ms']) is not int or not 0 < request['observed_at_ms'] <= 2**53 or
+                request['geometry_status'] not in ('PARTIAL','MISSING','INVALID','BLANK_FRAME','UNCHANGED_UNVERIFIED') or
+                type(request['candidates']) is not int or not 0 <= request['candidates'] <= 128 or
+                (request['geometry_status'] == 'PARTIAL') != (request['candidates'] > 0) or
+                request['ocr_status'] not in ('DISABLED','NOT_SAMPLED','OCR_ESTIMATE','OCR_UNKNOWN','OCR_FAILED')):
+            raise ValueError('invalid screen claim')
+        observed_at = request['observed_at_ms'] / 1000.0
+        with self.lock:
+            lease = self.screen_lease
+            if lease is None or not hmac.compare_digest(lease['id'], request['lease']):
+                raise ValueError('screen lease unavailable')
+            event = self.event
+            if (lease['revision'] != self.observation_revision or lease['generation'] != self.generation or
+                    event is None or (event['asset'], event['market_type']) != (lease['asset'], lease['market_type']) or
+                    not 0 <= now - event['timestamp'] <= TTL or now > lease['expires_at'] or
+                    observed_at < event['timestamp'] or not 0 <= now - observed_at <= 6 or request['frame_id'] <= lease['last_id'] or
+                    (self.screen_last_at is not None and observed_at <= self.screen_last_at) or
+                    (lease['last_at'] is not None and observed_at <= lease['last_at'])):
+                self.screen_lease = None
+                raise ValueError('stale or replayed screen claim')
+            lease['last_id'], lease['last_at'] = request['frame_id'], observed_at
+            self.screen_last_at = observed_at
+            lease['frame'] = {'frame_id':request['frame_id'], 'observed_at':observed_at, 'acquired_at':now,
+                              'expires_at':min(observed_at + 6, lease['expires_at']),
+                              'geometry_status':request['geometry_status'], 'candidates':request['candidates'],
+                              'ocr_status':request['ocr_status']}
+            return self._status(now)
+
+    def stop_screen(self, request):
+        if (not isinstance(request, dict) or set(request) != {'lease'} or not isinstance(request['lease'], str) or
+                re.fullmatch(r'[0-9a-f]{32}', request['lease']) is None):
+            raise ValueError('invalid screen stop')
+        with self.lock:
+            if self.screen_lease and hmac.compare_digest(self.screen_lease['id'], request['lease']):
+                self.screen_lease = None
+        return {'state':'WAIT'}
 
     def capture_observation(self, now=None):
         """Capture an unverified identity for future asynchronous work, never a signal."""
@@ -160,14 +224,18 @@ class State:
                   'NO VERIFIED BROKER PRICE OR LIVE FEED' if asset else 'MARKET UNKNOWN OR STALE')
         # Called under State.lock: evaluate only ledger-issued client claims against current revision.
         # No client can choose evidence provenance, trust level or policy through this endpoint.
-        gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision)
+        lease = self.screen_lease
+        screen = lease['frame'] if lease and lease['frame'] and fresh and lease['revision'] == self.observation_revision and 0 <= now - lease['frame']['observed_at'] <= 6 and now <= lease['frame']['expires_at'] else None
+        gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision, screen_claim=screen)
         lifecycle = self.decisions.update(now=now, generation=self.generation, revision=self.observation_revision,
                                           asset=asset, market_type=kind, claimed_at=event['timestamp'] if event else now,
                                           provenance_status=gate_report['provenance_status'])
         return {'state': 'WAIT', 'signal': 'WAIT', 'reason': reason, 'gate_evaluation': gate_report,
                 'decision_lifecycle': lifecycle,
                 'decision_history_status': 'DISABLED' if self.decisions.history is None else ('ERROR' if self.decisions.history_error else 'ENABLED'),
-                'generation': self.generation, 'observation_revision': self.observation_revision,
+                'generation': self.generation, 'observation_revision': self.observation_revision, 'observation_instance': self._instance,
+                'screen_diagnostic': ({**screen, 'classification':'CLIENT_CLAIM', 'decision':'WAIT', 'timeframe':'UNKNOWN',
+                                       'candle_closure':'UNKNOWN'} if screen else {'status':'UNAVAILABLE', 'decision':'WAIT'}),
                 'detection': {'asset': asset, 'market_type': kind,
                               'observed_at': dt.datetime.fromtimestamp(event['timestamp'], dt.timezone.utc).isoformat() if fresh and asset else None,
                               'status': 'UNVERIFIED' if asset else ('STALE' if event and not fresh else 'UNKNOWN')},
@@ -442,12 +510,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(503, {'error': 'too many sessions'}); return
             self.redirect([('Set-Cookie', f'stg_session={session}; Max-Age={SESSION_TTL}; Secure; HttpOnly; SameSite=Strict; Path=/')]); return
         if not self.authorized(): return
-        if path != '/api/detection/event':
+        if path not in ('/api/detection/event', '/api/screen/start', '/api/screen/frame', '/api/screen/stop'):
             self.reply(404, {'error': 'not found'}); return
         try:
-            event = json.loads(self.bounded_body(MAX_BODY).decode('utf-8'), object_pairs_hook=unique_json_object)
-            status = self.server.state.update(event)
-        except (ValueError, UnicodeError, json.JSONDecodeError, RecursionError):
+            request = json.loads(self.bounded_body(MAX_BODY).decode('utf-8'), object_pairs_hook=unique_json_object)
+            if path == '/api/screen/start':
+                self.reply(200, self.server.state.start_screen(request)); return
+            if path == '/api/screen/stop':
+                self.reply(200, self.server.state.stop_screen(request)); return
+            status = (self.server.state.screen_frame(request) if path == '/api/screen/frame'
+                      else self.server.state.update(request))
+        except (ValueError, UnicodeError, json.JSONDecodeError, RecursionError, TypeError):
             self.reply(400, {'error': 'invalid observation'}); return
         self.reply(200, {'status': status})
 

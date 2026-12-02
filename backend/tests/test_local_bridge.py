@@ -268,6 +268,25 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(raw([('Host',host), ('X-Local-Token',self.token), ('Content-Length','+' + str(len(body)))]), 400)
         self.assertEqual(raw(base + [('Origin',f'https://{host}')]), 403)
 
+    def test_screen_metadata_https_contract_is_wait_only_and_not_browser_writable(self):
+        status, result = self.call('POST', '/api/detection/event', event())
+        self.assertEqual(status, 200)
+        current = result['status']
+        start = {'instance':current['observation_instance'], 'revision':current['observation_revision']}
+        self.assertEqual(self.call('POST', '/api/screen/start', start, token='bad')[0], 401)
+        self.assertEqual(self.call('POST', '/api/screen/start', start, origin='https://evil.example')[0], 403)
+        status, lease = self.call('POST', '/api/screen/start', start)
+        self.assertEqual(status, 200)
+        frame = {'lease':lease['lease'], 'frame_id':1, 'observed_at_ms':int(time.time() * 1000),
+                 'geometry_status':'PARTIAL', 'candidates':1, 'ocr_status':'OCR_ESTIMATE'}
+        status, response = self.call('POST', '/api/screen/frame', frame)
+        self.assertEqual(status, 200)
+        self.assertEqual(response['status']['signal'], 'WAIT')
+        self.assertEqual(response['status']['screen_diagnostic']['classification'], 'CLIENT_CLAIM')
+        self.assertEqual(next(g for g in response['status']['gate_evaluation']['gates'] if g['id'] == 'SCREEN_CURRENT')['status'], 'UNKNOWN')
+        self.assertEqual(self.call('POST', '/api/screen/frame', frame)[0], 400)
+        self.assertEqual(self.call('POST', '/api/screen/stop', {'lease':lease['lease']})[0], 200)
+
     def test_dashboard_login_session_and_logout(self):
         status, headers, body = self.raw_call('GET', '/')
         self.assertEqual(status, 200)
