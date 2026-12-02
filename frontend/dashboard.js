@@ -89,9 +89,40 @@
       // can promote a claim to verified or produce a directional signal.
       const chart = validScreen && screen.chart_context;
       const scopedClaim = chart && chart.status === 'CLAIM_UNVERIFIED' && chart.decision === 'WAIT' && chart.account === 'UNKNOWN';
+      const geometry = validScreen && screen.geometry_tracking;
+      const geometryReasons = {
+        FIRST_DELIVERED_FRAME:'first delivered frame; continuity UNKNOWN',
+        CONSECUTIVE_CLIENT_CLAIMS:'consecutive unverified client claims',
+        DELIVERY_GAP:'delivery gap; continuity reset',
+        SEGMENT_OR_CONTEXT_CHANGED:'segment or context changed; continuity reset',
+      };
+      const validGeometry = geometry && geometry.status === 'UNANCHORED' && geometry.validation === 'CLIENT_CLAIM' &&
+        geometry.decision === 'WAIT' && geometry.identity === 'UNKNOWN' && geometry.closure === 'UNKNOWN' &&
+        geometry.frame_id === screen.frame_id && Number.isSafeInteger(geometry.delivered_samples) &&
+        geometry.delivered_samples >= 1 && geometry.delivered_samples <= 1000000 &&
+        Object.prototype.hasOwnProperty.call(geometryReasons, geometry.reason) &&
+        ((geometry.reason === 'CONSECUTIVE_CLIENT_CLAIMS') === (geometry.delivered_samples >= 2));
+      const eligibility = validScreen && screen.research_eligibility;
+      const blocked = eligibility && eligibility.frame_id === screen.frame_id && eligibility.validation === 'UNVERIFIED' &&
+        eligibility.decision === 'BLOCK' && eligibility.identity === 'UNKNOWN' && eligibility.closure === 'UNKNOWN' &&
+        eligibility.timeframe === 'UNKNOWN' && eligibility.indicators?.status === 'BLOCK' &&
+        eligibility.indicators?.reason === 'NO_VALIDATED_CLOSED_CANDLE_SERIES' &&
+        eligibility.pattern_lifecycle?.status === 'BLOCK' && eligibility.zones?.status === 'BLOCK' &&
+        eligibility.multi_timeframe?.status === 'BLOCK' && eligibility.multi_timeframe?.reason === 'NO_INDEPENDENT_TIMEFRAME_METADATA' &&
+        eligibility.history?.status === 'BLOCK' && eligibility.history?.reason === 'UNVERIFIED_SCREEN_OBSERVATION';
+      const unavailableReasons = {NO_OBSERVATION:'no observation', AWAITING_FRAME:'awaiting frame',
+        MARKET_REVISION_CHANGED:'market observation changed', INVALID_CLAIM:'invalid frame claim',
+        STALE_OR_REPLAYED_FRAME:'stale or replayed frame', CHART_CONTEXT_CHANGED:'chart context changed',
+        INVALID_ASSOCIATION:'invalid geometry association', INVALID_ESTIMATE:'invalid estimate',
+        STOPPED_OR_RETIRED:'capture stopped or retired', LEASE_STALE_OR_REVOKED:'lease stale or revoked', FRAME_STALE:'frame stale'};
+      const unavailable = waitOnly && recognized && detection.market_type === 'NORMAL' && screen &&
+        screen.status === 'UNAVAILABLE' && screen.decision === 'WAIT' &&
+        Object.prototype.hasOwnProperty.call(unavailableReasons, screen.reason) ? unavailableReasons[screen.reason] : null;
       el('screen-pipeline').textContent = validScreen
-        ? `Frame ${screen.frame_id} · ${scopedClaim ? 'chart/timeframe claim unverified' : 'chart/timeframe UNKNOWN'} · candle/scale/closure UNKNOWN · live history BLOCKED`
-        : 'No current observation · WAIT';
+        ? `Frame ${screen.frame_id} · ${scopedClaim ? 'chart/timeframe claim unverified' : 'chart/timeframe UNKNOWN'} · candle/scale/closure UNKNOWN · live history BLOCKED` +
+          (validGeometry ? ` · geometry: ${geometryReasons[geometry.reason]} (${geometry.delivered_samples} delivered)` : ' · geometry continuity UNKNOWN') +
+          (blocked ? ' · indicators/zones BLOCK: no validated closed series · MTF BLOCK: timeframe not independently established' : ' · research eligibility UNKNOWN')
+        : 'No current observation · WAIT' + (unavailable ? ` · ${unavailable}` : '');
       el('pair').textContent = recognized ? detection.asset : 'Market unknown';
       el('market-type').textContent = recognized ? detection.market_type : 'UNKNOWN';
       el('detection').textContent = recognized ? 'UNVERIFIED' : (detection.status === 'STALE' ? 'STALE' : 'UNKNOWN');

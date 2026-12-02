@@ -11,7 +11,7 @@ import threading
 import time
 import unittest
 from urllib.parse import urlencode
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 from http.server import ThreadingHTTPServer
 
 from backend.local_bridge import LocalServer, State, TTL, MAX_CLIENTS
@@ -473,6 +473,43 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(current['status']['signal'], 'WAIT')
         gate = next(g for g in current['status']['gate_evaluation']['gates'] if g['id'] == 'FINAL_RESCAN')
         self.assertIsNone(gate['provenance'])
+
+    def test_geometry_association_https_to_tracker_and_eligibility(self):
+        histories = []
+        for field in ('outcome_history', 'early_history', 'mtf_history', 'pattern_history', 'zone_history'):
+            history = Mock(); histories.append(history)
+            self.addCleanup(setattr, self.server, field, getattr(self.server, field))
+            setattr(self.server, field, history)
+        code, response = self.call('POST', '/api/detection/event', event())
+        self.assertEqual(code, 200)
+        status = response['status']
+        code, start = self.call('POST', '/api/screen/start', {'instance':status['observation_instance'],
+                                                                'revision':status['observation_revision']})
+        self.assertEqual(code, 200)
+        segment = '12345678-1234-4abc-8def-123456789abc'
+        def submit(i):
+            time.sleep(0.01)
+            body = {'lease':start['lease'], 'frame_id':i, 'observed_at_ms':int(time.time()*1000),
+                    'geometry_status':'PARTIAL', 'candidates':2, 'ocr_status':'NOT_SAMPLED',
+                    'geometry_association':{'frame_id':i, 'segment_id':segment, 'capture_generation':2,
+                                            'elapsed_ms':i*1000, 'samples':i}}
+            return self.call('POST', '/api/screen/frame', body)
+        code, one = submit(2); self.assertEqual(code, 200)
+        self.assertEqual(one['status']['screen_diagnostic']['geometry_tracking']['reason'], 'FIRST_DELIVERED_FRAME')
+        code, two = submit(3); self.assertEqual(code, 200)
+        diagnostic = two['status']['screen_diagnostic']
+        self.assertEqual((diagnostic['geometry_tracking']['reason'], diagnostic['geometry_tracking']['delivered_samples']),
+                         ('CONSECUTIVE_CLIENT_CLAIMS', 2))
+        self.assertEqual(diagnostic['research_eligibility']['indicators']['status'], 'BLOCK')
+        self.assertEqual(diagnostic['research_eligibility']['history']['status'], 'BLOCK')
+        self.assertEqual(two['status']['signal'], 'WAIT')
+        code, gap = submit(5); self.assertEqual(code, 200)
+        self.assertEqual(gap['status']['screen_diagnostic']['geometry_tracking']['reason'], 'DELIVERY_GAP')
+        code, later = self.call('GET', '/api/status'); self.assertEqual(code, 200)
+        self.assertEqual(later['status']['screen_diagnostic']['geometry_tracking']['frame_id'], 5)
+        self.assertEqual(later['status']['screen_diagnostic']['single_frame_research']['status'], 'UNKNOWN')
+        for history in histories:
+            history.record_research.assert_not_called()
 
     def test_screen_metadata_https_contract_is_wait_only_and_not_browser_writable(self):
         status, result = self.call('POST', '/api/detection/event', event())

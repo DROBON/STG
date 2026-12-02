@@ -57,11 +57,27 @@ from backend.local_bridge import State
 s=State(); n=int(time.time())  # Whole seconds avoid ISO microsecond rounding into the future.
 e={'timestamp':d.datetime.fromtimestamp(n,d.timezone.utc).isoformat(),'asset':'EUR/USD','market_type':'NORMAL','status':'DETECTED','source':'ACCESSIBILITY','confidence':0.0,'quotex_foreground':True}
 s.update(e,n); x=s.status(n); lease=s.start_screen({'instance':x['observation_instance'],'revision':x['observation_revision']},n)['lease']
-t=int((n+0.001)*1000); s.screen_frame({'lease':lease,'frame_id':1,'observed_at_ms':t,'geometry_status':'PARTIAL','candidates':2,'ocr_status':'OCR_ESTIMATE','timeframe_seconds':60,'chart_session':'12345678-1234-4abc-8def-123456789abc'},n+0.001)
-print(json.dumps(s.status(n+0.001)))`], {cwd:__dirname + '/..', encoding:'utf8'}));
+for i in (2,3):
+ t=n+i/1000; s.screen_frame({'lease':lease,'frame_id':i,'observed_at_ms':int(t*1000),'geometry_status':'PARTIAL','candidates':2,'ocr_status':'OCR_ESTIMATE','timeframe_seconds':60,'chart_session':'12345678-1234-4abc-8def-123456789abc','geometry_association':{'frame_id':i,'segment_id':'12345678-1234-4abc-8def-123456789abd','capture_generation':1,'elapsed_ms':i*1000,'samples':i}},t)
+print(json.dumps(s.status(n+0.003)))`], {cwd:__dirname + '/..', encoding:'utf8'}));
   next = response(live); interval(); await tick();
-  assert.match(elements['screen-pipeline'].textContent, /Frame 1.*claim unverified.*candle\/scale\/closure UNKNOWN.*history BLOCKED/);
+  assert.match(elements['screen-pipeline'].textContent, /Frame 3.*claim unverified.*candle\/scale\/closure UNKNOWN.*history BLOCKED/);
+  assert.match(elements['screen-pipeline'].textContent, /consecutive unverified client claims \(2 delivered\)/);
+  assert.match(elements['screen-pipeline'].textContent, /indicators\/zones BLOCK: no validated closed series.*MTF BLOCK/);
   assert.equal(elements.signal.textContent, 'WAIT');
+  next = response({...live, screen_diagnostic:{...live.screen_diagnostic,
+    geometry_tracking:{...live.screen_diagnostic.geometry_tracking, frame_id:2, identity:'VERIFIED'},
+    research_eligibility:{...live.screen_diagnostic.research_eligibility, decision:'CALL'}}});
+  interval(); await tick();
+  assert.match(elements['screen-pipeline'].textContent, /geometry continuity UNKNOWN.*research eligibility UNKNOWN/);
+  assert.equal(elements.signal.textContent, 'WAIT');
+  for (const [code, label] of [['FRAME_STALE', 'frame stale'], ['INVALID_ASSOCIATION', 'invalid geometry association'],
+      ['STALE_OR_REPLAYED_FRAME', 'stale or replayed frame']]) {
+    next = response({...live, screen_diagnostic:{status:'UNAVAILABLE', decision:'WAIT', reason:code}});
+    interval(); await tick(); assert.match(elements['screen-pipeline'].textContent, new RegExp(label));
+  }
+  next = response({...live, screen_diagnostic:{status:'UNAVAILABLE', decision:'WAIT', reason:'<script>CALL</script>'}});
+  interval(); await tick(); assert.doesNotMatch(elements['screen-pipeline'].textContent, /script|CALL/);
   next = response({...live, detection:{...live.detection, market_type:'OTC'}}); interval(); await tick();
   assert.equal(elements['screen-status'].textContent, 'UNAVAILABLE');
   assert.equal(elements['screen-pipeline'].textContent, 'No current observation · WAIT');

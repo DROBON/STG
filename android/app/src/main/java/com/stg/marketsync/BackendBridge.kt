@@ -106,7 +106,8 @@ object BackendBridge {
     // Opt-in frame metadata and separately opted-in one-frame estimate. Never enqueue pixels or OCR text.
     private data class ScreenWork(val epoch: Long, val market: VersionedState.Capture<MarketState.Snapshot>,
         val frameId: Long, val observedAt: Long, val geometry: String, val candidates: Int, val ocr: String,
-        val estimate: Map<String, String>?, val timeframeSeconds: Int?, val chartSession: String?, val result: (String) -> Unit)
+        val estimate: Map<String, String>?, val timeframeSeconds: Int?, val chartSession: String?,
+        val association: BridgeResponsePolicy.GeometryAssociation?, val result: (String) -> Unit)
     private data class ScreenLease(val config: BridgeConfig.Connection, val instance: String, val revision: Long, val id: String)
     private data class ScreenRescan(val lease: String, val id: String, val baseline: Long)
     private val screenExecutor = Executors.newSingleThreadExecutor()
@@ -145,13 +146,15 @@ object BackendBridge {
 
     @Synchronized fun submitScreenDiagnostics(context: Context, market: VersionedState.Capture<MarketState.Snapshot>,
         frameId: Long, observedAt: Long, geometry: String, candidates: Int, ocr: String,
-        estimate: Map<String, String>?, timeframeSeconds: Int?, chartSession: String?, result: (String) -> Unit) {
+        estimate: Map<String, String>?, timeframeSeconds: Int?, chartSession: String?,
+        association: BridgeResponsePolicy.GeometryAssociation?, result: (String) -> Unit) {
         val snapshot = market.value
         if (!screenEnabled || !BridgeResponsePolicy.screenMetadataAllowed(snapshot.bridgeInstance, snapshot.bridgeRevision,
                 frameId, observedAt, geometry, candidates, ocr) || !BridgeResponsePolicy.screenEstimateAllowed(estimate, geometry) ||
             !BridgeResponsePolicy.screenTimeframeAllowed(timeframeSeconds, geometry) ||
-            !BridgeResponsePolicy.screenChartSessionAllowed(chartSession, timeframeSeconds, geometry)) return
-        screenPending = ScreenWork(screenEpoch, market, frameId, observedAt, geometry, candidates, ocr, estimate?.toMap(), timeframeSeconds, chartSession, result)
+            !BridgeResponsePolicy.screenChartSessionAllowed(chartSession, timeframeSeconds, geometry) ||
+            !BridgeResponsePolicy.screenGeometryAllowed(association, frameId, geometry, candidates, ocr)) return
+        screenPending = ScreenWork(screenEpoch, market, frameId, observedAt, geometry, candidates, ocr, estimate?.toMap(), timeframeSeconds, chartSession, association, result)
         if (!screenRunning) {
             screenRunning = true
             screenExecutor.execute { drainScreen(context.applicationContext) }
@@ -203,6 +206,10 @@ object BackendBridge {
                 if (work.estimate != null) body.put("estimate", JSONObject(work.estimate))
                 if (work.timeframeSeconds != null) body.put("timeframe_seconds", work.timeframeSeconds)
                 if (work.chartSession != null) body.put("chart_session", work.chartSession)
+                if (work.association != null) body.put("geometry_association", JSONObject()
+                    .put("frame_id", work.association.frameId).put("segment_id", work.association.segmentId)
+                    .put("capture_generation", work.association.generation).put("elapsed_ms", work.association.elapsedMs)
+                    .put("samples", work.association.samples))
                 val response = screenRequest(config, "/api/screen/frame", body, work.epoch).optJSONObject("status") ?: error("Missing status")
                 val diagnostic = response.optJSONObject("screen_diagnostic") ?: error("Missing diagnostic")
                 require(BridgeResponsePolicy.isWait(response.optString("state"), response.optString("signal")) &&
@@ -216,6 +223,14 @@ object BackendBridge {
                         chart.optInt("period_seconds_claim", -1) == work.timeframeSeconds &&
                         chart.optString("account") == "UNKNOWN" && chart.optString("decision") == "WAIT")
                 }
+                val associationResult = if (work.association != null) {
+                    val claim = diagnostic.optJSONObject("geometry_tracking") ?: error("Missing geometry diagnostic")
+                    require(BridgeResponsePolicy.screenGeometryResponse(work.association, claim.optString("status"), claim.optString("reason"),
+                        claim.optString("validation"), claim.optString("identity"), claim.optString("closure"), claim.optString("decision"),
+                        claim.optLong("frame_id", -1), claim.optString("segment_id"), claim.optInt("capture_generation", -1),
+                        claim.optInt("delivered_samples", -1)))
+                    " Geometry association: ${claim.optInt("delivered_samples")} consecutively delivered client claims; unanchored."
+                } else ""
                 val tracking = diagnostic.optJSONObject("candle_tracking")
                 val candleState = BridgeResponsePolicy.screenCandleTracking(tracking?.optString("status"), tracking?.optString("identity"),
                     tracking?.optString("timeframe"), tracking?.optString("scale"), tracking?.optString("closure"),
@@ -265,7 +280,7 @@ object BackendBridge {
                 if (currentScreen(work)) work.result((if (rechecked)
                     "Backend WAIT: a newer unverified frame was rechecked."
                     else "Backend WAIT: screen metadata is an unverified client claim.") +
-                    " Candle state $candleState; identity, timeframe, scale and closure UNKNOWN; no signal." +
+                    " Candle state $candleState; identity, timeframe, scale and closure UNKNOWN; no signal." + associationResult +
                     (if (shapeCount == null) "" else " Single-frame research: $shapeCount unconfirmed shapes; no time series or verified closure."))
             } catch (_: Exception) {
                 synchronized(this) { if (screenEpoch == work.epoch) { screenLease = null; screenRescan = null } }

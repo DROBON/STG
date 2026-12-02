@@ -76,6 +76,24 @@ class BridgeResponsePolicyTest {
         assertNull(count(shapes = listOf("BULLISH_ENGULFING"))) // requires prior candle
         assertNull(count(shapes = listOf("DOJI", "DOJI"))); assertNull(count(shapes = null))
     }
+    @Test fun geometryContractRequiresSameFrameAndUnverifiedResponse() {
+        val claim = BridgeResponsePolicy.GeometryAssociation(4, "12345678-1234-4abc-8def-123456789abc", 2, 1000, 3)
+        assertTrue(BridgeResponsePolicy.screenGeometryAllowed(claim, 4, "PARTIAL", 2, "NOT_SAMPLED"))
+        assertFalse(BridgeResponsePolicy.screenGeometryAllowed(claim, 5, "PARTIAL", 2, "NOT_SAMPLED"))
+        assertFalse(BridgeResponsePolicy.screenGeometryAllowed(claim, 4, "INVALID", 2, "NOT_SAMPLED"))
+        assertFalse(BridgeResponsePolicy.screenGeometryAllowed(claim, 4, "PARTIAL", 1, "NOT_SAMPLED"))
+        assertFalse(BridgeResponsePolicy.screenGeometryAllowed(claim, 4, "PARTIAL", 2, "OCR_UNKNOWN"))
+        assertFalse(BridgeResponsePolicy.screenGeometryAllowed(claim.copy(samples = 5), 4, "PARTIAL", 2, "OCR_ESTIMATE"))
+        assertFalse(BridgeResponsePolicy.screenGeometryAllowed(claim.copy(segmentId = "bad"), 4, "PARTIAL", 2, "OCR_ESTIMATE"))
+        fun response(status: String = "UNANCHORED", reason: String = "CONSECUTIVE_CLIENT_CLAIMS", validation: String = "CLIENT_CLAIM",
+                     identity: String = "UNKNOWN", closure: String = "UNKNOWN", decision: String = "WAIT", frame: Long = 4,
+                     segment: String = claim.segmentId, generation: Int = 2, delivered: Int = 2) =
+            BridgeResponsePolicy.screenGeometryResponse(claim, status, reason, validation, identity, closure, decision, frame, segment, generation, delivered)
+        assertTrue(response()); assertTrue(response(reason = "DELIVERY_GAP", delivered = 1))
+        assertFalse(response(frame = 3)); assertFalse(response(segment = "bad")); assertFalse(response(generation = 3))
+        assertFalse(response(status = "VERIFIED")); assertFalse(response(closure = "CLOSED")); assertFalse(response(decision = "CALL"))
+        assertFalse(response(reason = "DELIVERY_GAP", delivered = 2)); assertFalse(response(reason = "CONSECUTIVE_CLIENT_CLAIMS", delivered = 1))
+    }
     @Test fun interveningBadFramesBreakContinuityBeforeQueueCoalescing() {
         for (ocr in listOf("DISABLED", "NOT_SAMPLED", "OCR_ESTIMATE"))
             assertFalse(BridgeResponsePolicy.screenFrameBreaksContinuity("PARTIAL", ocr))

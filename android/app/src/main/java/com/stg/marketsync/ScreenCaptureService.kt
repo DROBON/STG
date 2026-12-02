@@ -376,7 +376,9 @@ class ScreenCaptureService : Service() {
                         "Frame $currentFrameId · consented screen capture, source unverified · chart crop screen bounds=($l,$t,$rgt,$bot), $w × $h; $geometry; sampled change=${health.state}. Geometry segment ${layout.segmentId ?: "UNKNOWN"}, ${layout.samples} samples, candidate ${layout.candidateState}; no candle identity or closure. $ocrText. $contextText. Chart identity ${identity.status} (never verified). Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
                     val claimedPeriod = if (snapshot.status == "PARTIAL") timeframeClaim else null
                     val sessionClaim = if (claimedPeriod != null) identity.sessionId else null
-                    main.post { publishFrame(market, rev, now, snapshot, estimatePayload, claimedPeriod, sessionClaim) }
+                    val association = if (snapshot.status == "PARTIAL" && layout.segmentId != null && layout.samples >= 2)
+                        BridgeResponsePolicy.GeometryAssociation(currentFrameId, layout.segmentId, rev, now, layout.samples) else null
+                    main.post { publishFrame(market, rev, now, snapshot, estimatePayload, claimedPeriod, sessionClaim, association) }
                 }
             } catch (_: Exception) { main.post { if (active && generation == rev) fail("INTERRUPTED", "Frame processing failed") } }
         }, workerHandler)
@@ -409,7 +411,8 @@ class ScreenCaptureService : Service() {
     /** Runs on main. The market revision check and in-memory UI state commit share one lock. */
     private fun publishFrame(market: VersionedState.Capture<MarketState.Snapshot>, rev: Int,
                              acquiredAt: Long, snapshot: ScreenObservationState.Snapshot,
-                             estimate: Map<String, String>? = null, timeframeSeconds: Int? = null, chartSession: String? = null) {
+                             estimate: Map<String, String>? = null, timeframeSeconds: Int? = null, chartSession: String? = null,
+                             association: BridgeResponsePolicy.GeometryAssociation? = null) {
         val enabled = BridgeConfig.enabled(this)
         var published = false
         MarketState.ifCurrent(market) { latest ->
@@ -429,10 +432,10 @@ class ScreenCaptureService : Service() {
             (!published || BridgeResponsePolicy.screenFrameBreaksContinuity(snapshot.status, snapshot.ocrStatus)))
             BackendBridge.invalidateScreenDiagnostics()
         if (published && sendDiagnostics && snapshot.frameId > 0 &&
-            (estimate != null || timeframeSeconds != null || snapshot.status != lastDiagnosticStatus || acquiredAt - lastDiagnosticSent >= 4000L)) {
+            (association != null || estimate != null || timeframeSeconds != null || snapshot.status != lastDiagnosticStatus || acquiredAt - lastDiagnosticSent >= 4000L)) {
             lastDiagnosticSent = acquiredAt; lastDiagnosticStatus = snapshot.status
             BackendBridge.submitScreenDiagnostics(this, market, snapshot.frameId, snapshot.observedAt,
-                snapshot.status, snapshot.candidates, snapshot.ocrStatus, estimate, timeframeSeconds, chartSession) { message ->
+                snapshot.status, snapshot.candidates, snapshot.ocrStatus, estimate, timeframeSeconds, chartSession, association) { message ->
                 main.post {
                     if (active && !paused && generation == rev && ScreenObservationState.current.frameId == snapshot.frameId) {
                         MarketState.ifCurrent(market) { ScreenObservationState.set(snapshot.copy(detail = snapshot.detail + " " + message)) }

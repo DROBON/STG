@@ -86,6 +86,11 @@ class ScreenCandleTracker:
         # the current segment was cleared by a bad observation.
         self.last_candle_start = None
         self.current = None
+        # Separate metadata-only geometry stream; never shares OHLC watermarks
+        # with the one-frame estimate path or represents a candle identity.
+        self.geometry = None
+        self.geometry_last_id = 0
+        self.geometry_last_time = None
         self.epoch = 0
         self.stream_id = secrets.token_hex(16)
         self._lock = threading.Lock()
@@ -179,6 +184,73 @@ class ScreenCandleTracker:
                     'ohlc': {name: str(bar[key]) for name, key in (('open','o'), ('high','h'), ('low','l'), ('close','c'))}}
         except (ValueError, TypeError, OverflowError, KeyError):
             return self._invalidate('MALFORMED_OR_INVALID_CANDLE')
+
+    def reset_geometry(self):
+        """Retire association while preserving its frame watermark."""
+        with self._lock:
+            self.geometry = None
+
+    def observe_geometry(self, frame, now):
+        """Associate consecutive delivered geometry *claims*, never candle identities.
+
+        The client reports an opaque segment and local sample counter, not the
+        geometry itself. Schema/order checks cannot authenticate client claims or
+        prove the frames depict the same candle. No pixels or prices are stored.
+        """
+        keys = {'frame_id', 'observed_at', 'asset', 'market_type', 'segment_id',
+                'capture_generation', 'elapsed_ms', 'samples', 'candidates', 'chart_session'}
+        def invalid(reason):
+            self.geometry = None
+            return {'status':'INVALID', 'reason':reason}
+        with self._lock:
+            try:
+                if not isinstance(frame, dict) or set(frame) != keys:
+                    return invalid('MALFORMED_ASSOCIATION')
+                frame_id = frame['frame_id']
+                if type(frame_id) is not int or not 1 <= frame_id <= 2**53 or frame_id <= self.geometry_last_id:
+                    return invalid('DUPLICATE_OR_OUT_OF_ORDER_FRAME')
+                self.geometry_last_id = frame_id
+                seen, current_time = timestamp(frame['observed_at']), timestamp(now)
+                if self.geometry_last_time is not None and seen <= self.geometry_last_time:
+                    return invalid('DUPLICATE_OR_OUT_OF_ORDER_TIME')
+                if not 0 <= (current_time - seen).total_seconds() <= self.max_frame_age:
+                    return invalid('FRAME_STALE_OR_FUTURE')
+                self.geometry_last_time = seen
+                if frame['asset'] != self.asset or frame['market_type'] != self.market_type:
+                    return invalid('MARKET_CHANGED')
+                segment = frame['segment_id']
+                if (not isinstance(segment, str) or re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', segment) is None or
+                    type(frame['capture_generation']) is not int or not 0 <= frame['capture_generation'] <= 2**31 - 1 or
+                    type(frame['elapsed_ms']) is not int or not 1 <= frame['elapsed_ms'] <= 2**53 or
+                    type(frame['samples']) is not int or not 2 <= frame['samples'] <= min(frame_id, 1000000) or
+                    type(frame['candidates']) is not int or not 2 <= frame['candidates'] <= 128 or
+                    (frame['chart_session'] is not None and (not isinstance(frame['chart_session'], str) or
+                     re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', frame['chart_session']) is None))):
+                    return invalid('MALFORMED_ASSOCIATION')
+                previous = self.geometry
+                count, reason = 1, 'FIRST_DELIVERED_FRAME'
+                if previous is not None:
+                    if frame['capture_generation'] != previous['capture_generation']:
+                        return invalid('CAPTURE_GENERATION_CHANGED')
+                    if frame['elapsed_ms'] <= previous['elapsed_ms']:
+                        return invalid('ELAPSED_TIME_REPLAYED')
+                    if segment != previous['segment_id'] or frame['chart_session'] != previous['chart_session']:
+                        reason = 'SEGMENT_OR_CONTEXT_CHANGED'
+                    elif (frame['samples'] != previous['samples'] + frame_id - previous['frame_id'] or
+                          frame['candidates'] != previous['candidates']):
+                        return invalid('INCONSISTENT_ASSOCIATION_CLAIM')
+                    elif (frame_id != previous['frame_id'] + 1 or frame['elapsed_ms'] - previous['elapsed_ms'] > 5000 or
+                          (seen - timestamp(previous['observed_at'])).total_seconds() > 5):
+                        reason = 'DELIVERY_GAP'
+                    else:
+                        count, reason = min(previous['delivered_samples'] + 1, 1000000), 'CONSECUTIVE_CLIENT_CLAIMS'
+                self.geometry = {**frame, 'delivered_samples':count}
+                return {'status':'UNANCHORED', 'reason':reason, 'frame_id':frame_id,
+                        'segment_id':segment, 'capture_generation':frame['capture_generation'],
+                        'delivered_samples':count, 'validation':'CLIENT_CLAIM',
+                        'identity':'UNKNOWN', 'closure':'UNKNOWN', 'decision':'WAIT'}
+            except (ValueError, TypeError, OverflowError, KeyError):
+                return invalid('MALFORMED_ASSOCIATION')
 
     def observe_unanchored(self, frame, now):
         """Validate a single opted-in estimate with no asserted time/scale/identity.

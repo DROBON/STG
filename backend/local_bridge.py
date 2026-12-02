@@ -28,10 +28,12 @@ if __package__:
     from .evidence_provenance import LiveEvidenceLedger
     from .decision_lifecycle import WaitDecisionLifecycle
     from .candle_intelligence import ScreenCandleTracker, price as screen_price, patterns as candle_patterns
+    from .screen_research_eligibility import screen_research_eligibility
 else:
     from evidence_provenance import LiveEvidenceLedger
     from decision_lifecycle import WaitDecisionLifecycle
     from candle_intelligence import ScreenCandleTracker, price as screen_price, patterns as candle_patterns
+    from screen_research_eligibility import screen_research_eligibility
 
 PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
 MAX_BODY = 2048
@@ -70,6 +72,7 @@ class State:
         self.history = history
         self.history_error = False
         self.screen_lease = None  # In-memory, revocable, client-claimed metadata only.
+        self.screen_unavailable_reason = 'NO_OBSERVATION'
         self.screen_last_at = None  # Across lease restarts for the same observation revision.
 
     def update(self, event, now=None):
@@ -124,6 +127,8 @@ class State:
             self.event = {'asset': asset, 'market_type': market_type, 'timestamp': timestamp,
                           'scan_status': scan_status, 'confidence': confidence if recognized else 0.0}
             self.observation_revision += 1
+            if self.screen_lease is not None:
+                self.screen_unavailable_reason = 'MARKET_REVISION_CHANGED'
             self.screen_lease = None  # Every accepted header observation revokes prior frames.
             self.screen_last_at = None
             self.evidence_ledger.record_client_claim(claimed_at=timestamp, acquired_at=now, asset=asset,
@@ -149,6 +154,7 @@ class State:
                     event is None or not event['asset'] or event['market_type'] != 'NORMAL' or not 0 <= now - event['timestamp'] <= TTL or
                     self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision)['provenance_status'] != 'CLIENT_CLAIM'):
                 raise ValueError('market observation unavailable or changed')
+            self.screen_unavailable_reason = 'AWAITING_FRAME'
             self.screen_lease = {'id':secrets.token_hex(16), 'revision':self.observation_revision,
                                  'generation':self.generation, 'asset':event['asset'], 'market_type':event['market_type'],
                                  'issued_at':now, 'expires_at':min(now + TTL, event['timestamp'] + TTL),
@@ -166,6 +172,7 @@ class State:
             try:
                 if (not isinstance(estimate, dict) or set(estimate) != {'open','high','low','close'} or
                         request.get('geometry_status') != 'PARTIAL' or
+                        request.get('ocr_status') in ('OCR_UNKNOWN', 'OCR_FAILED') or
                         any(not isinstance(estimate[k], str) for k in ('open','high','low','close'))):
                     raise ValueError('invalid screen estimate')
                 op, hi, lo, close = (screen_price(estimate[k]) for k in ('open','high','low','close'))
@@ -181,8 +188,15 @@ class State:
         chart_session = request.get('chart_session') if has_chart_session else None
         invalid_session = has_chart_session and (not has_timeframe or not isinstance(chart_session, str) or
                           re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', chart_session) is None)
-        if (not isinstance(request, dict) or not keys <= set(request) <= keys | {'estimate', 'timeframe_seconds', 'chart_session'} or
-                invalid_estimate or invalid_timeframe or invalid_session or
+        association = request.get('geometry_association') if isinstance(request, dict) else None
+        has_association = isinstance(request, dict) and 'geometry_association' in request
+        invalid_association = has_association and (
+            not isinstance(association, dict) or
+            set(association) != {'frame_id', 'segment_id', 'capture_generation', 'elapsed_ms', 'samples'} or
+            type(association.get('frame_id')) is not int or association.get('frame_id') != request.get('frame_id') or
+            request.get('geometry_status') != 'PARTIAL' or request.get('ocr_status') in ('OCR_UNKNOWN', 'OCR_FAILED'))
+        if (not isinstance(request, dict) or not keys <= set(request) <= keys | {'estimate', 'timeframe_seconds', 'chart_session', 'geometry_association'} or
+                invalid_estimate or invalid_timeframe or invalid_session or invalid_association or
                 not isinstance(request['lease'], str) or re.fullmatch(r'[0-9a-f]{32}', request['lease']) is None or
                 type(request['frame_id']) is not int or not 1 <= request['frame_id'] <= 2**53 or
                 type(request['observed_at_ms']) is not int or not 0 < request['observed_at_ms'] <= 2**53 or
@@ -197,6 +211,7 @@ class State:
                 with self.lock:
                     if self.screen_lease and hmac.compare_digest(self.screen_lease['id'], lease_id):
                         self.screen_lease = None
+                        self.screen_unavailable_reason = 'INVALID_CLAIM'
             raise ValueError('invalid screen claim')
         observed_at = request['observed_at_ms'] / 1000.0
         with self.lock:
@@ -211,12 +226,14 @@ class State:
                     (self.screen_last_at is not None and observed_at <= self.screen_last_at) or
                     (lease['last_at'] is not None and observed_at <= lease['last_at'])):
                 self.screen_lease = None
+                self.screen_unavailable_reason = 'STALE_OR_REPLAYED_FRAME'
                 raise ValueError('stale or replayed screen claim')
             # Bind only unverified claims to this revocable lease. Any change
             # breaks continuity instead of mixing timeframes or chart sessions.
             if ((has_timeframe and lease['period_claim'] is not None and timeframe != lease['period_claim']) or
                     (has_chart_session and lease['chart_session_claim'] is not None and chart_session != lease['chart_session_claim'])):
                 self.screen_lease = None
+                self.screen_unavailable_reason = 'CHART_CONTEXT_CHANGED'
                 raise ValueError('screen chart context changed; new lease required')
             if has_timeframe: lease['period_claim'] = timeframe
             if has_chart_session: lease['chart_session_claim'] = chart_session
@@ -230,11 +247,33 @@ class State:
             if (request['geometry_status'] != 'PARTIAL' or request['ocr_status'] in ('OCR_UNKNOWN', 'OCR_FAILED') or
                     (ticket is not None and ticket['chart_session_claim'] != current_scope)):
                 lease['rescan'] = None
+            tracker = lease['tracker']
+            if lease['frame'] and now > lease['frame']['expires_at']:
+                tracker.reset_geometry()
+                lease['rescan'] = None
+            geometry_tracking = {'status':'UNKNOWN', 'reason':'NO_ASSOCIATION_CLAIM', 'decision':'WAIT'}
+            if has_association:
+                geometry_tracking = tracker.observe_geometry({
+                    **association, 'observed_at':dt.datetime.fromtimestamp(observed_at, dt.timezone.utc).isoformat(),
+                    'asset':lease['asset'], 'market_type':lease['market_type'], 'candidates':request['candidates'],
+                    'chart_session':current_scope}, dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat())
+                if geometry_tracking['status'] == 'INVALID':
+                    self.screen_lease = None
+                    self.screen_unavailable_reason = 'INVALID_ASSOCIATION'
+                    raise ValueError('invalid geometry association')
+                if geometry_tracking['reason'] != 'CONSECUTIVE_CLIENT_CLAIMS':
+                    lease['rescan'] = None
+            else:
+                if tracker.geometry is not None:
+                    lease['rescan'] = None
+                tracker.reset_geometry()  # Legacy, missing or unsafe frame cannot bridge a segment.
+            eligibility = screen_research_eligibility(request['frame_id'], geometry_tracking, estimate is not None)
             lease['frame'] = {'frame_id':request['frame_id'], 'observed_at':observed_at, 'acquired_at':now,
                               'expires_at':min(observed_at + 6, lease['expires_at']),
                               'geometry_status':request['geometry_status'], 'candidates':request['candidates'],
                               'ocr_status':request['ocr_status'], 'estimate_processed':estimate is not None,
-                              'timeframe_processed':has_timeframe,
+                              'timeframe_processed':has_timeframe, 'geometry_tracking':geometry_tracking,
+                              'research_eligibility':eligibility,
                               'chart_context':({'status':'CLAIM_UNVERIFIED', 'session_claim':chart_session,
                                                 'asset_claim':lease['asset'], 'market_type_claim':lease['market_type'],
                                                 'period_seconds_claim':timeframe, 'account':'UNKNOWN', 'decision':'WAIT'}
@@ -243,7 +282,7 @@ class State:
             # candle identity, interval or closure is invented from frame time.
             tracker_evidence = None
             live_research = None
-            if estimate is not None:
+            if estimate is not None and eligibility['exploratory_shape'] == 'RESPONSE_ONLY':
                 tracker_frame = {'frame_id':request['frame_id'],
                                  'observed_at':dt.datetime.fromtimestamp(observed_at, dt.timezone.utc).isoformat(),
                                  'asset':lease['asset'], 'market_type':lease['market_type'], **estimate}
@@ -251,6 +290,7 @@ class State:
                     tracker_frame, dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat())
                 if track['status'] != 'UNANCHORED' or tracker_evidence is None:
                     self.screen_lease = None
+                    self.screen_unavailable_reason = 'INVALID_ESTIMATE'
                     raise ValueError('invalid screen estimate')
                 # A single screen estimate can support only single-candle shape
                 # research. It is not a time series, indicator input, closed
@@ -264,7 +304,13 @@ class State:
                                  'source':'SCREEN_ESTIMATED', 'identity':'UNKNOWN', 'closure':'UNKNOWN',
                                  'confirmation':'UNCONFIRMED', 'decision':'BLOCK',
                                  'shapes':[shape['name'] for shape in shapes],
-                                 'indicators':'UNKNOWN', 'zones':'UNKNOWN', 'multi_timeframe':'UNKNOWN'}
+                                 'indicators':'UNKNOWN', 'zones':'UNKNOWN', 'multi_timeframe':'UNKNOWN',
+                                 'input_context':{'frame_id':request['frame_id'], 'observed_at_ms':request['observed_at_ms'],
+                                    'observation_revision':lease['revision'], 'market_generation':lease['generation'],
+                                    'capture_generation':association['capture_generation'] if has_association else None,
+                                    'asset_claim':lease['asset'], 'market_type_claim':lease['market_type'],
+                                    'timeframe_seconds_claim':timeframe if has_timeframe else None,
+                                    'validation':'UNVERIFIED', 'candle_ref':None, 'closure':'UNKNOWN'}}
             # Evidence, shapes and OHLC exist only in this response; a later
             # status read cannot revive them or append them to historical data.
             return self._status(now, tracker_evidence=tracker_evidence, timeframe_claim=timeframe,
@@ -334,6 +380,7 @@ class State:
         with self.lock:
             if self.screen_lease and hmac.compare_digest(self.screen_lease['id'], request['lease']):
                 self.screen_lease = None
+                self.screen_unavailable_reason = 'STOPPED_OR_RETIRED'
         return {'state':'WAIT'}
 
     def capture_observation(self, now=None):
@@ -375,9 +422,12 @@ class State:
                       not lease['issued_at'] <= now <= lease['expires_at'] or
                       (lease['frame'] and now < lease['frame']['acquired_at'])):
             self.screen_lease = None
+            self.screen_unavailable_reason = 'LEASE_STALE_OR_REVOKED'
             lease = None
         if lease and lease['frame'] and now > lease['frame']['expires_at']:
             lease['frame'] = None  # Expired data cannot reappear after a clock change.
+            self.screen_unavailable_reason = 'FRAME_STALE'
+            lease['tracker'].reset_geometry()
         screen = lease['frame'] if lease and lease['frame'] and 0 <= now - lease['frame']['observed_at'] <= 6 else None
         gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision,
                                                     screen_claim=screen, tracker_evidence=tracker_evidence if screen else None,
@@ -389,6 +439,7 @@ class State:
             # Do not leave screen evidence attached to a revoked header revision.
             if self.screen_lease is not None:
                 self.screen_lease = None
+                self.screen_unavailable_reason = 'LEASE_STALE_OR_REVOKED'
                 screen = None
                 gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision)
         asset = event['asset'] if fresh else ''
@@ -409,7 +460,8 @@ class State:
                                        'candle_tracking':{'status':('UNANCHORED' if tracker_evidence is not None else
                                                                    'UNKNOWN' if screen['geometry_status'] == 'PARTIAL' else 'INVALID'),
                                                           'identity':'UNKNOWN', 'timeframe':'UNKNOWN', 'scale':'UNKNOWN',
-                                                          'closure':'UNKNOWN', 'decision':'WAIT'}} if screen else {'status':'UNAVAILABLE', 'decision':'WAIT'}),
+                                                          'closure':'UNKNOWN', 'decision':'WAIT'}} if screen else {'status':'UNAVAILABLE', 'decision':'WAIT',
+                                                                                                         'reason':self.screen_unavailable_reason}),
                 'detection': {'asset': asset, 'market_type': kind,
                               'observed_at': dt.datetime.fromtimestamp(event['timestamp'], dt.timezone.utc).isoformat() if fresh and asset else None,
                               'status': 'UNVERIFIED' if asset else ('STALE' if event and not fresh else 'UNKNOWN')},

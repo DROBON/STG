@@ -106,7 +106,7 @@ class MainActivity : Activity() {
         val allowOcr = CheckBox(this).apply { text = "I consent to ML Kit metrics and opt in to local OCR for this session" }
         column.addView(allowOcr)
         val sendDiagnostics = CheckBox(this).apply {
-            text = "Send unverified frame ID, time, candidate count and OCR/geometry status to the pinned same-phone bridge for this session. No pixels, OCR text or prices are sent."
+            text = "Send unverified frame ID, time, candidate count, OCR/geometry status and a transient geometry segment ID, generation, elapsed time and sample count to the pinned same-phone bridge for this session. Frames may be sent about once per second. No pixels, OCR text or prices are sent by this option; prices require a separate opt-in."
         }
         column.addView(sendDiagnostics)
         val numericOcr = CheckBox(this).apply { text = "Read the selected numeric label locally"; isChecked = true }

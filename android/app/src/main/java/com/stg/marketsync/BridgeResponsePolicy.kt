@@ -70,6 +70,24 @@ object BridgeResponsePolicy {
         return shapes.size
     }
 
+    data class GeometryAssociation(val frameId: Long, val segmentId: String, val generation: Int,
+                                   val elapsedMs: Long, val samples: Int)
+
+    fun screenGeometryAllowed(value: GeometryAssociation?, frameId: Long, geometry: String, candidates: Int, ocr: String): Boolean =
+        value == null || (geometry == "PARTIAL" && candidates in 2..128 &&
+            ocr in setOf("DISABLED", "NOT_SAMPLED", "OCR_ESTIMATE") && value.frameId == frameId &&
+            value.frameId in 1..9007199254740992L && value.generation >= 0 &&
+            value.elapsedMs in 1..9007199254740992L && value.samples in 2..1000000 && value.samples.toLong() <= frameId &&
+            value.segmentId.matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")))
+
+    fun screenGeometryResponse(value: GeometryAssociation, status: String?, reason: String?, validation: String?,
+                               identity: String?, closure: String?, decision: String?, frameId: Long,
+                               segmentId: String?, generation: Int, delivered: Int): Boolean =
+        status == "UNANCHORED" && reason in setOf("FIRST_DELIVERED_FRAME", "SEGMENT_OR_CONTEXT_CHANGED", "DELIVERY_GAP", "CONSECUTIVE_CLIENT_CLAIMS") &&
+            validation == "CLIENT_CLAIM" && identity == "UNKNOWN" && closure == "UNKNOWN" && decision == "WAIT" &&
+            frameId == value.frameId && segmentId == value.segmentId && generation == value.generation &&
+            delivered in 1..value.samples && ((reason == "CONSECUTIVE_CLIENT_CLAIMS") == (delivered >= 2))
+
     /** Intervening invalid observations cancel queued/in-flight diagnostics even if coalesced. */
     fun screenFrameBreaksContinuity(geometry: String, ocr: String): Boolean =
         geometry != "PARTIAL" || ocr !in setOf("DISABLED", "NOT_SAMPLED", "OCR_ESTIMATE")
