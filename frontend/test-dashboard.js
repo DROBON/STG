@@ -27,8 +27,8 @@ const {execFileSync} = require('node:child_process');
   function response(status) { return {ok: true, status: 200, json: async () => ({status})}; }
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const observation = {detection: {asset: 'EUR/USD', market_type: 'NORMAL', status: 'UNVERIFIED', observed_at: '2026-01-01T00:00:00Z'},
-    scanner: {status: 'HEADER_OBSERVED_UNVERIFIED'}, reason: 'NO VERIFIED BROKER PRICE OR LIVE FEED', signal: 'CALL'};
-  next = response({...observation, gate_evaluation:{decision:'WAIT', blocking_gates:['TARGET_APP_CHART', 'FINAL_RESCAN']}, decision_lifecycle:{state:'EXPIRED'}});
+    scanner: {status: 'HEADER_OBSERVED_UNVERIFIED'}, reason: 'NO VERIFIED BROKER PRICE OR LIVE FEED', state:'WAIT', signal:'WAIT'};
+  next = response({...observation, signal:'CALL', gate_evaluation:fullReport(), decision_lifecycle:{state:'EXPIRED', signal:'WAIT'}});
   vm.runInNewContext(fs.readFileSync(__dirname + '/dashboard.js', 'utf8'), ctx);
   await tick();
   assert.equal(elements.pair.textContent, 'EUR/USD');
@@ -37,7 +37,7 @@ const {execFileSync} = require('node:child_process');
   assert.equal(elements.signal.textContent, 'WAIT'); // Reject even a malformed CALL from the server.
   assert.doesNotMatch(elements.reason.textContent, /critical gates blocking/); // Incomplete inventory cannot be counted.
   assert.match(elements['gate-status'].textContent, /অবৈধ/);
-  assert.match(elements.reason.textContent, /WAIT decision: EXPIRED/);
+  assert.doesNotMatch(elements.reason.textContent, /WAIT decision: EXPIRED/);
 
   next = response({...observation, gate_evaluation:fullReport(), screen_diagnostic:{classification:'CLIENT_CLAIM', decision:'WAIT',
     geometry_status:'PARTIAL', candidates:2, frame_id:12}});

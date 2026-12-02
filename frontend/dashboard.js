@@ -66,6 +66,7 @@
       const status = payload.status;
       if (!status || !status.detection) throw new Error('invalid response');
       const detection = status.detection;
+      const waitOnly = status.state === 'WAIT' && status.signal === 'WAIT';
       const recognized = detection.status === 'UNVERIFIED' && typeof detection.asset === 'string' && detection.asset.length <= 16 && ['NORMAL','OTC'].includes(detection.market_type);
       el('connection').classList.add('online');
       el('connection').innerHTML = '<span class="dot"></span> CONNECTED';
@@ -77,7 +78,7 @@
       el('scanner').textContent = knownScanStates.includes(scan) ? scan.replace(/_/g, ' ') : 'UNAVAILABLE';
       const screen = status.screen_diagnostic;
       const screenStates = ['PARTIAL', 'MISSING', 'INVALID', 'BLANK_FRAME', 'UNCHANGED_UNVERIFIED'];
-      const validScreen = recognized && screen && screen.classification === 'CLIENT_CLAIM' && screen.decision === 'WAIT' &&
+      const validScreen = waitOnly && recognized && screen && screen.classification === 'CLIENT_CLAIM' && screen.decision === 'WAIT' &&
         screenStates.includes(screen.geometry_status) && Number.isSafeInteger(screen.frame_id) && screen.frame_id > 0 &&
         Number.isSafeInteger(screen.candidates) && screen.candidates >= 0 && screen.candidates <= 128 &&
         ((screen.geometry_status === 'PARTIAL') === (screen.candidates > 0));
@@ -90,14 +91,14 @@
       // This UI deliberately never renders an actionable signal or unverified price.
       el('signal').textContent = 'WAIT';
       const reason = typeof status.reason === 'string' ? status.reason.slice(0, 120) : 'No verified price';
-      const gates = validatedGates(status.gate_evaluation);
+      const gates = waitOnly ? validatedGates(status.gate_evaluation) : null;
       const gateCount = gates === null ? null : gates.blocked.length;
       el('gate-status').textContent = gates === null ? 'অসম্পূর্ণ বা অবৈধ গেট তথ্য · WAIT' :
         `${gateCount}টি শর্ত ব্লক করছে · সিগন্যাল WAIT`;
       el('gate-list').textContent = gates === null ? 'সব শর্ত নির্ভরযোগ্যভাবে পাওয়া যায়নি।' :
         gateIds.map(id => `${gateLabels[id]} (${id}): ${statusLabels[gates.states.get(id)]}`).join('\n');
       const life = status.decision_lifecycle;
-      const lifeState = life && ['WAIT', 'EXPIRED', 'INVALIDATED'].includes(life.state) ? life.state : null;
+      const lifeState = waitOnly && life && life.signal === 'WAIT' && ['WAIT', 'EXPIRED', 'INVALIDATED'].includes(life.state) ? life.state : null;
       el('reason').textContent = reason + (gateCount === null ? '' : ` · ${gateCount} critical gates blocking (evidence check only)`) +
         (lifeState === null ? '' : ` · WAIT decision: ${lifeState}`);
       el('updated').textContent = new Date().toLocaleTimeString();

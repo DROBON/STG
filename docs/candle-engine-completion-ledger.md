@@ -19,7 +19,7 @@
 | SIGNAL | PARTIAL | `local_bridge.py`, `BubblePresentation.kt` | WAIT only; no CALL/PUT, final rescan, timing, lifecycle/outcomes | Regression tests; blocked on verified data and qualification |
 | REPLAY | PARTIAL | `candle_intelligence.py`, `dual_market_research.py`, `frontend/candle-replay.js` | Bounded offline research with experimental past-only fit and hypothetical candle outcomes; idealized next-open assumption, not validated broker performance | Synthetic unit/HTTPS/Node tests, future mutation/append, gaps and exclusions; no verified performance claim |
 | SECURITY | PARTIAL | `local_bridge.py`, Android capture service | Local HTTPS/session, opt-in screen capture, no image storage/upload; Android/window-switch races remain | Controlled HTTPS tests; no security audit or device verification |
-| BUILD | IMPLEMENTED_NOT_VERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `6fa0ee90b80fdf01e72c1edc4cc07f4c5b06200f`; later code changes were backend-only | [Android CI](https://github.com/DROBON/STG/actions/runs/46850601261), 47 tests and lint; no device test |
+| BUILD | IMPLEMENTED_NOT_VERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `fe5fe25da2bac28292ac0f9c6f555583611a9d1c`; no device test | [Android CI](https://github.com/DROBON/STG/actions/runs/46852966690), 48 tests and lint; debug artifact verified on runner |
 
 ## 2026-12-01 requested A–P coding closure inventory
 
