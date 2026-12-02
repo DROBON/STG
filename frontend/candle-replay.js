@@ -59,7 +59,9 @@
           (names ? ` · unconfirmed: ${names}` : '') + (gates ? ` · research gates: ${gates}` : '');
         list.append(line);
       }
-      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Not live, not trading advice.`;
+      const wf = data.walk_forward_research;
+      const foldCount = wf && wf.status === 'PARTITION_ONLY' && Array.isArray(wf.folds) ? Math.min(wf.folds.length, 200) : 0;
+      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Walk-forward partitions ${foldCount}; no model or outcome backtest. Not live, not trading advice.`;
     } catch (_) {
       if (!document.hidden && version === requestVersion) clear('Import failed or unavailable. Verify CSV, market claim, size, pair and timeframe.');
     } finally {

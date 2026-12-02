@@ -20,7 +20,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
-    private data class CaptureConfig(val crop: FloatArray, val bull: Int, val bear: Int, val allowOtc: Boolean, val ocrCrop: FloatArray?)
+    private data class CaptureConfig(val crop: FloatArray, val bull: Int, val bear: Int, val allowOtc: Boolean,
+                                     val ocrCrop: FloatArray?, val scale: Array<String>?)
     private var pendingCapture: CaptureConfig? = null // Never persist or reuse the Android permission result.
     private var scanView: TextView? = null
     private var compatibilityView: TextView? = null
@@ -51,7 +52,7 @@ class MainActivity : Activity() {
             startForegroundService(Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.START)
                 .putExtra("result", resultCode).putExtra("data", data).putExtra("crop", config.crop)
                 .putExtra("bull", config.bull).putExtra("bear", config.bear).putExtra("allow_otc", config.allowOtc)
-                .putExtra("ocr_crop", config.ocrCrop))
+                .putExtra("ocr_crop", config.ocrCrop).putExtra("scale", config.scale))
         } catch (_: RuntimeException) { ScreenObservationState.set(ScreenObservationState.Snapshot("INTERRUPTED", "Cannot start capture service; request permission again")) }
     }
     private fun captureCommand(action: String) {
@@ -102,6 +103,13 @@ class MainActivity : Activity() {
         val allowOcr = CheckBox(this).apply { text = "I consent to ML Kit metrics and opt in to local OCR for this session" }
         column.addView(allowOcr)
         val ocrArea = field("OCR crop within chart: left,top,right,bottom percent")
+        column.addView(TextView(this).apply { text = "Optional one-frame screen-estimated OHLC: supply two manually read prices and their vertical positions inside the chart crop. Linear-scale assumption, colors and coordinates are unverified; zoom/scroll/price scaling can invalidate them immediately. No timestamp, closed-candle proof or trading use. No values are sent to the bridge." })
+        val allowEstimate = CheckBox(this).apply { text = "Enable a single unverified pixel price estimate for this session" }
+        column.addView(allowEstimate)
+        val topY = field("Top anchor position % from crop top")
+        val topPrice = field("Top anchor price, dot-decimal")
+        val bottomY = field("Bottom anchor position % from crop top")
+        val bottomPrice = field("Bottom anchor price, dot-decimal")
         scanView = TextView(this).also { column.addView(it); scanListener(ScreenObservationState.current) }
         compatibilityView = TextView(this).also { column.addView(it) }
         button("Request permission and start screen observation") {
@@ -118,7 +126,14 @@ class MainActivity : Activity() {
                     require(c.size == 4 && c.all { it.isFinite() && it in 0f..100f } && c[0] < c[2] && c[1] < c[3])
                     c.map { it / 100f }.toFloatArray()
                 } else null
-                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, allowOtc.isChecked, ocrCoords)
+                val scale = if (allowEstimate.isChecked) {
+                    val a = topY.text.toString().trim().toInt(); val z = bottomY.text.toString().trim().toInt()
+                    val p = topPrice.text.toString().trim(); val q = bottomPrice.text.toString().trim()
+                    require(a in 0..100 && z in 0..100 && a < z && p.matches(Regex("[0-9]{1,12}(\\.[0-9]{1,12})?")) && q.matches(Regex("[0-9]{1,12}(\\.[0-9]{1,12})?")))
+                    require(java.math.BigDecimal(p) > java.math.BigDecimal(q) && java.math.BigDecimal(q).signum() > 0)
+                    arrayOf(a.toString(), p, z.toString(), q)
+                } else null
+                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, allowOtc.isChecked, ocrCoords, scale)
                 val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 @Suppress("DEPRECATION")
                 startActivityForResult(manager.createScreenCaptureIntent(), 42)

@@ -53,6 +53,32 @@ class OtcMarketResearch:
                 'limitations': 'Descriptive prior bars only, unverified market claim; no model, outcome or probability.'}
 
 
+def research_walk_forward(cycles, train_size=30, test_size=10):
+    """Expanding index-ordered research partitions, no fitting, trading or outcome claims.
+
+    Every record (including invalid/gap/incomplete) occupies a position. This does
+    not repair timestamps or certify data; it merely partitions an already causal
+    replay. Test windows count BLOCK records, never directional wins/losses.
+    """
+    if not isinstance(cycles, list) or len(cycles) > 2000 or type(train_size) is not int or type(test_size) is not int or train_size < 1 or test_size < 1:
+        raise ValueError('invalid research partition')
+    if any(not isinstance(c, dict) or c.get('decision') != 'BLOCK' or c.get('cycle') not in ('ANALYZED', 'MISSED', 'INCOMPLETE', 'INVALID') for c in cycles):
+        raise ValueError('unexpected replay cycle')
+    folds = []
+    for start in range(train_size, len(cycles), test_size):
+        end = min(start + test_size, len(cycles))
+        window = cycles[start:end]
+        counts = {kind: sum(c.get('cycle') == kind for c in window) for kind in ('ANALYZED', 'MISSED', 'INCOMPLETE', 'INVALID')}
+        if sum(counts.values()) != len(window) or any(c.get('decision') != 'BLOCK' for c in window):
+            raise ValueError('unexpected replay cycle')
+        folds.append({'train_record_indices': [0, start - 1], 'test_record_indices': [start, end - 1],
+                      'training_records': start, 'test_records': len(window), 'counts': counts,
+                      'blocked_records': len(window), 'verified_outcomes': 0})
+    return {'status': 'PARTITION_ONLY' if folds else 'INSUFFICIENT_SAMPLE', 'folds': folds,
+            'signal_backtest': 'NOT_IMPLEMENTED', 'verified_outcomes': 0,
+            'note': 'Input-order partitions of unverified research only; no fitting, actual signals, outcome accuracy or profitability.'}
+
+
 def analyze_research_csv(csv_text, asset, market_type, period, as_of=None):
     if market_type == 'NORMAL':
         engine = RealMarketResearch()
@@ -82,5 +108,6 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None):
         report.update({'engine_id': engine.engine_id, 'classification_status': 'REAL_MARKET_UNVERIFIED' if market_type == 'NORMAL' else 'OTC_UNVERIFIED',
                        'calibration_status': 'NOT_CALIBRATED', 'direction_candidate': None,
                        'research_only': True, 'signal': 'BLOCK', 'source_status': 'UNVERIFIED_IMPORT',
+                       'walk_forward_research': research_walk_forward(report['cycles']),
                        'limitations': 'User-supplied market/source claims are unverified; isolated import, no real/OTC equivalence, outcomes, live signals or profitability evidence.'})
         return report

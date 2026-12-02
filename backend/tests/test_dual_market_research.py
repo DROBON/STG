@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from backend.dual_market_research import analyze_research_csv
+from backend.dual_market_research import analyze_research_csv, research_walk_forward
 from backend.critical_gates import DUAL_GATE_IDS, dual_blocking_gates
 from backend.candle_intelligence import analyze_csv
 
@@ -73,6 +73,22 @@ class DualResearchTests(unittest.TestCase):
         self.assertEqual(research['sample_status'], 'DESCRIPTIVE_SAMPLE_ONLY')
         self.assertEqual(research['calibration_status'], 'NOT_CALIBRATED')
         self.assertIsNone(research['direction_candidate'])
+
+    def test_walk_forward_research_is_causal_partition_not_performance(self):
+        earlier = run(dataset(50), 'OTC')
+        later = run(dataset(60), 'OTC')
+        walk = earlier['walk_forward_research']
+        self.assertEqual(walk['status'], 'PARTITION_ONLY')
+        self.assertEqual(walk['signal_backtest'], 'NOT_IMPLEMENTED')
+        self.assertEqual(walk['verified_outcomes'], 0)
+        self.assertEqual(walk['folds'][0]['train_record_indices'], [0, 29])
+        self.assertEqual(walk['folds'][0]['test_record_indices'], [30, 39])
+        self.assertEqual(walk['folds'][:2], later['walk_forward_research']['folds'][:2])
+        self.assertEqual(walk['folds'][0]['blocked_records'], 10)
+        self.assertEqual(sum(walk['folds'][0]['counts'].values()), 10)
+        self.assertEqual(run(dataset(4), 'OTC')['walk_forward_research']['status'], 'INSUFFICIENT_SAMPLE')
+        self.assertEqual(run(dataset(50, kind='NORMAL'), 'NORMAL')['engine_id'], 'REAL_RESEARCH')
+        with self.assertRaises(ValueError): research_walk_forward([{'cycle':'ANALYZED', 'decision':'CALL'}], 1, 1)
 
     def test_gate_evidence_is_timestamped_and_never_verifies_import(self):
         report = run(dataset(1), 'OTC')

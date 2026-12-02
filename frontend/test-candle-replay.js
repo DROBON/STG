@@ -28,9 +28,10 @@ const vm = require('node:vm');
   assert.equal(list.children.length, 0);
   form.submit({preventDefault(){}}); await tick(); // Reject response from the NORMAL engine for an OTC selection.
   assert.match(status.textContent, /Import failed/);
-  next = {ok:true, json:async () => ({research:{signal:'BLOCK', source_status:'UNVERIFIED_IMPORT', market_type_claim:'OTC', engine_id:'OTC_RESEARCH', counts:{ANALYZED:1,MISSED:0,INCOMPLETE:0,INVALID:0}, cycles:[]}})};
+  next = {ok:true, json:async () => ({research:{signal:'BLOCK', source_status:'UNVERIFIED_IMPORT', market_type_claim:'OTC', engine_id:'OTC_RESEARCH', counts:{ANALYZED:1,MISSED:0,INCOMPLETE:0,INVALID:0}, walk_forward_research:{status:'PARTITION_ONLY', folds:[{}]}, cycles:[]}})};
   form.submit({preventDefault(){}}); await tick();
   assert.match(status.textContent, /OTC_RESEARCH/);
+  assert.match(status.textContent, /Walk-forward partitions 1; no model or outcome backtest/);
   document.hidden = true; handlers.visibilitychange();
   assert.equal(list.children.length, 0);
   document.hidden = false;

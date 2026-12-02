@@ -49,6 +49,8 @@ class ScreenCaptureService : Service() {
     private var ocrFailed = false
     private var lastOcrTime = 0L
     private var frameId = 0L
+    @Volatile private var estimateInputs: Array<String>? = null
+    private var estimateDeadline = 0L
     @Volatile private var generation = 0
     @Volatile private var paused = false
     @Volatile private var lastFrame = 0L
@@ -94,7 +96,7 @@ class ScreenCaptureService : Service() {
         when (intent?.action) {
             START -> startCapture(intent)
             PAUSE -> if (active && !paused) {
-                generation++; paused = true
+                generation++; paused = true; estimateInputs = null
                 display?.setSurface(null)
                 reader?.setOnImageAvailableListener(null, null); reader?.close(); reader = null
                 ScreenObservationState.set(ScreenObservationState.Snapshot("PAUSED", "No frames acquired; resume or stop"))
@@ -130,6 +132,12 @@ class ScreenCaptureService : Service() {
             require(area[0] < area[2] && area[1] < area[3])
             crop = area.copyOf(); bull = intent.getIntExtra("bull", 0); bear = intent.getIntExtra("bear", 0)
             allowOtc = intent.getBooleanExtra("allow_otc", false)
+            estimateInputs = intent.getStringArrayExtra("scale")?.also { s ->
+                require(s.size == 4 && s[0].toInt() in 0..99 && s[2].toInt() in 1..100 && s[0].toInt() < s[2].toInt())
+                require(s[1].matches(Regex("[0-9]{1,12}(\\.[0-9]{1,12})?")) && s[3].matches(Regex("[0-9]{1,12}(\\.[0-9]{1,12})?")))
+                require(java.math.BigDecimal(s[1]) > java.math.BigDecimal(s[3]) && java.math.BigDecimal(s[3]).signum() > 0)
+            }?.copyOf()
+            estimateDeadline = SystemClock.elapsedRealtime() + 30000L
             ocrCrop = intent.getFloatArrayExtra("ocr_crop")?.also { a ->
                 require(a.size == 4 && a.all { it.isFinite() && it in 0f..1f } && a[0] < a[2] && a[1] < a[3])
             }?.copyOf()
@@ -229,13 +237,29 @@ class ScreenCaptureService : Service() {
                         } else if (ocrFailed) ocrText = "OCR_UNAVAILABLE: restart capture to retry"
                         ScreenCandleExtractor.extract(pixels, w, h, bull, bear)
                     } finally { pixels.fill(0) } // Best effort; OS buffers are managed by Android.
+                    val inputs = estimateInputs
+                    var estimateNote = ""
+                    if (inputs != null && health.state != "UNCHANGED_UNVERIFIED") {
+                        estimateInputs = null // One frame only; no reuse after chart scaling or switching.
+                        if (now > estimateDeadline) {
+                            estimateNote = "Manual scale expired before an eligible frame."
+                        } else {
+                            val top = inputs[0].toInt() * (h - 1) / 100
+                            val bottom = inputs[2].toInt() * (h - 1) / 100
+                            val scale = ScreenPriceEstimate.Calibration(top, bottom, java.math.BigDecimal(inputs[1]), java.math.BigDecimal(inputs[3]))
+                            val estimate = ScreenPriceEstimate.estimate(result.shapes, h, scale, currentFrameId)
+                            val last = estimate.candles.lastOrNull()
+                            estimateNote = if (last == null) "Scale ${estimate.status}: ${estimate.reason}" else
+                                "${estimate.status}: ${estimate.candles.size} candidates; last O=${last.open} H=${last.high} L=${last.low} C=${last.close}. User-claimed linear scale, not verified; candle time/closure UNKNOWN."
+                        }
+                    }
                     val newest = result.shapes.lastOrNull()
                     val geometry = if (newest == null) "No candidate" else "Last color=${newest.direction}, range=${newest.bottom - newest.top + 1}px, body=${newest.bodyBottom - newest.bodyTop + 1}px, upper=${newest.bodyTop - newest.top}px, lower=${newest.bottom - newest.bodyBottom}px, clipped=${newest.clipped}, completion=${newest.completion}"
                     val unchanged = health.state == "UNCHANGED_UNVERIFIED"
                     val snapshot = if (unchanged) ScreenObservationState.Snapshot("UNCHANGED_UNVERIFIED",
                         "Sampled crop unchanged for ${health.unchangedForMs} ms; feed freshness unknown, candidates cleared. A static market is not proof of a stalled feed.", System.currentTimeMillis())
                     else ScreenObservationState.Snapshot(result.status,
-                        "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. No verified price, candle time or closure.", observedAt, result.shapes.size)
+                        "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size)
                     main.post {
                         val latest = MarketState.capture()
                         val eligible = ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this), latest.value.detection,
