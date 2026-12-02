@@ -36,3 +36,5 @@ The opt-in WAIT-only lifecycle history records decision IDs and expiry/invalidat
 The gating checklist identifies missing evidence; it does not grant access, certify a provider, or promise that a reliable signal is possible. The user must obtain any provider access privately and confirm applicable terms. Do not expose the local server on an untrusted network.
 
 A lease-bound diagnostic recheck can consume a ticket against a newer latest frame, re-evaluating all gates and capturing a WAIT response under the bridge revision lock. It does not compare backend OCR/geometry, acquire an independently fresh source, validate candle/timeframe/closure or authorize publication. It is not K3 final pre-signal rescan.
+
+Separately opted-in on-device market/timeframe OCR is restricted to selected screen regions. Explicit market disagreement invalidates the frame; a separately opted-in timeframe-seconds claim can reach the TIMEFRAME_VERIFIED gate only as unverified OCR evidence, with no independent expected timeframe. It does not establish candle start, closure, source authenticity or a PASS. Actual OCR recognition and Android lifecycle behavior have not been device-tested.

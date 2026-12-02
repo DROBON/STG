@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | TARGET | EXTERNAL_BLOCKED | `MarketAccessibilityService.kt`, `ChartCompatibility.kt` | No independently verified QxBroker package/header, chart or device; user config only | Kotlin synthetic policy tests; no TECNO LJ8 |
 | CAPTURE | IMPLEMENTED_NOT_VERIFIED | `ScreenCaptureService.kt`, `ScreenObservationPolicy.kt`, `FrameHealth.kt` | Consent-based, user crop/colors, frame IDs, uniform-region warning, opt-in OTC geometry and conservative repeated-sample warning; no actual chart detection or exact OHLC | Kotlin synthetic tests; permission/lifecycle require physical device |
-| OCR | IMPLEMENTED_NOT_VERIFIED | `LocalTextOcr.kt`, `OcrProvider.kt`, `ScreenCaptureService.kt` | Bundled ML Kit Latin numeric-label crop recognition; confidence filter and bbox; not verified price/OHLC, pair/timeframe OCR absent | Numeric-format/confidence policy unit tests; actual recognizer/device not tested; SDK may send metrics on opt-in |
+| OCR | IMPLEMENTED_NOT_VERIFIED | `LocalTextOcr.kt`, `OcrProvider.kt`, `ScreenCaptureService.kt` | Opt-in ML Kit numeric, market-header and timeframe regions; strict confidence/bounds/parser policy; results remain unverified and device recognition is untested | Numeric-format/confidence policy unit tests; actual recognizer/device not tested; SDK may send metrics on opt-in |
 | SOURCE | EXTERNAL_BLOCKED | `providers.py`, `market_data.py` | Default unavailable; existing Twelve Data research adapter requires key and is not QxBroker-compatible or connected | Provider parser tests only; no verified authorized free broker feed |
 | REAL | PARTIAL | `dual_market_research.py` | Isolated unverified NORMAL import and common shape analysis; no verified model/live data | Python synthetic and authenticated endpoint tests; no live result |
 | OTC | PARTIAL | `dual_market_research.py` | Isolated unverified OTC input, prior descriptive stats; no calibration, validated outcomes or real dataset | Python synthetic isolation/gap/no-lookahead tests; no broker OTC sample |
@@ -19,7 +19,7 @@
 | SIGNAL | PARTIAL | `local_bridge.py`, `BubblePresentation.kt` | WAIT only; no CALL/PUT, final rescan, timing, lifecycle/outcomes | Regression tests; blocked on verified data and qualification |
 | REPLAY | PARTIAL | `candle_intelligence.py`, `dual_market_research.py`, `frontend/candle-replay.js` | Bounded offline research with experimental past-only fit and hypothetical candle outcomes; idealized next-open assumption, not validated broker performance | Synthetic unit/HTTPS/Node tests, future mutation/append, gaps and exclusions; no verified performance claim |
 | SECURITY | PARTIAL | `local_bridge.py`, Android capture service | Local HTTPS/session, opt-in screen capture, no image storage/upload; Android/window-switch races remain | Controlled HTTPS tests; no security audit or device verification |
-| BUILD | IMPLEMENTED_NOT_VERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `e2acec06ea531033326c798cd7f7d38b971f49cf`; later code changes were backend-only | [Android CI](https://github.com/DROBON/STG/actions/runs/46842920139), 44 tests and lint; no device test |
+| BUILD | IMPLEMENTED_NOT_VERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `6fa0ee90b80fdf01e72c1edc4cc07f4c5b06200f`; later code changes were backend-only | [Android CI](https://github.com/DROBON/STG/actions/runs/46850601261), 47 tests and lint; no device test |
 
 ## 2026-12-01 requested A–P coding closure inventory
 
@@ -28,7 +28,7 @@ Status is for each **whole requested module**, not a claim that all its subrequi
 | Requirement | Status | Evidence / remaining software work |
 |---|---|---|
 | A Scanner | PARTIAL | MediaProjection, frame identity/health and lifecycle guards; reliable chart detection/duplicate coverage and end-to-end processing incomplete. |
-| B OCR | PARTIAL | Opt-in bundled Latin numeric OCR with confidence/box policy; OCR-based pair/timeframe recognition and full integration missing. |
+| B OCR | PARTIAL | Opt-in bundled Latin numeric, market and timeframe OCR with confidence/box policy and optional unverified timeframe gate claim; actual recognition, supported app formats and device behavior unverified. |
 | C Candle | PARTIAL | Android single-frame estimates reach the tracker in unanchored mode; its anchored multi-frame mode is not connected to Android and cannot verify time/closure or automatically recalibrate. |
 | D Data | PARTIAL | Research adapter, normalization and unverified provenance; no authorized verified broker-connected feed/integrity path. |
 | E Pattern | PARTIAL | Several causal unconfirmed pattern shapes; comprehensive patterns and confirmation lifecycle absent. |
@@ -55,7 +55,7 @@ These IDs partition the A–P scope into **32 scoped requirements**. `COMPLETE_V
 | A1 | Explicit capture permission and lifecycle | IMPLEMENTED_NOT_VERIFIED | MediaProjection, pause/stop/revocation code; needs device verification. |
 | A2 | Multi-frame freshness, duplicate/stale/invalid detection | PARTIAL | Capture/frame health and diagnostic recheck preserve frame/clock watermarks across resets and reject malformed-frame replay; genuine frame/source timestamps and device behavior unverified. |
 | B1 | Opt-in numeric OCR and crop policy | IMPLEMENTED_NOT_VERIFIED | ML Kit, confidence/box parser tests; recognizer/device not tested. |
-| B2 | OCR market and timeframe | NOT_IMPLEMENTED | Accessibility header is not OCR; no timeframe OCR. |
+| B2 | OCR market and timeframe | IMPLEMENTED_NOT_VERIFIED | Per-session opt-in ML Kit field crops and bounded typed parsing; mismatch with accessibility discards frame; optional separately opted-in timeframe claim reaches WAIT gate. Only explicit pair/type and 1/3/5/15/30/60-minute text formats supported; no device or broker validation. |
 | C1 | Unverified single-frame screen price estimate | IMPLEMENTED_NOT_VERIFIED | User scale/geometry tests, unverified output; real chart untested. |
 | C2 | Multi-frame candle tracking and stable identity | PARTIAL | `ScreenCandleTracker` checks supplied claims and invalidates inconsistent sequences; opt-in Android estimates now reach its unanchored mode without retaining prices, but the Android path supplies no candle identity/time/scale and cannot establish continuity. |
 | C3 | Screen candle interval, timestamp and closure | PARTIAL | Claimed intervals and repeated closure claims checked in tracker; actual screen timestamps/verified closure cannot be derived safely from present observations. |
@@ -64,12 +64,12 @@ These IDs partition the A–P scope into **32 scoped requirements**. `COMPLETE_V
 | D1 | Separate unverified NORMAL/OTC import state | COMPLETE_VERIFIED | `dual_market_research.py`, `test_dual_market_research.py`; market labels remain claims. |
 | D2 | Authorized compatible live source | EXTERNAL_BLOCKED | No verified free authorized broker-compatible feed supplied. |
 | D3 | QxBroker identity/chart compatibility validation | EXTERNAL_BLOCKED | No independently verified target or consented device. |
-| E1 | Causal patterns and confirmation | PARTIAL | Descriptive shapes exist; full pattern set and confirmation absent. |
+| E1 | Causal patterns and confirmation | PARTIAL | Descriptive shapes plus next-bar unverified follow-through/opposing-cross relations, using only past bars; comprehensive pattern and validated confirmation lifecycle absent. |
 | F1 | Structure, trend, BOS/CHoCH and retest | PARTIAL | Delayed pivots/heuristics exist; lifecycle/validation incomplete. |
-| G1 | Zones, strength, break and retest | PARTIAL | Pivot clustering only; full lifecycle missing. |
+| G1 | Zones, strength, break and retest | PARTIAL | Prior-pivot clusters include unverified current close-cross/touch/retest shapes; complete durable zone lifecycle, strength and validation missing. |
 | H1 | Real live analysis pipeline | PARTIAL | Isolated unverified research only. |
 | I1 | OTC live analysis and separate calibration | PARTIAL | Isolated unverified research only, no calibrated model. |
-| J1 | All 28 live gate evaluators, evidence and tests | PARTIAL | `gate_evaluation.py` has 28 condition rules and individual synthetic tests; `evidence_provenance.py` checks per-gate header provenance/context and issues only CLIENT_CLAIM for two header claims; screen metadata and one-response estimated candle claims remain unverified; no trusted issuer, timeframe evidence, approved policies or signal authorization. |
+| J1 | All 28 live gate evaluators, evidence and tests | PARTIAL | `gate_evaluation.py` has 28 condition rules and individual synthetic tests; `evidence_provenance.py` checks per-gate header provenance/context and issues only CLIENT_CLAIM for two header claims; screen metadata, one-response estimated candle and separately opted-in OCR timeframe claims remain unverified; no trusted issuer, independent expected timeframe, approved policies or signal authorization. |
 | K1 | Consecutive OCR/geometry diagnostic recheck | IMPLEMENTED_NOT_VERIFIED | `DiagnosticRescan.kt` synthetic fixtures; runtime and device not verified, always WAIT. |
 | K2 | Atomic revision-bound diagnostic UI commit | IMPLEMENTED_NOT_VERIFIED | `VersionedState.ifCurrent`, `ScreenCaptureService.publishFrame`, concurrency tests; device not verified; not a signal publisher. |
 | K3 | Final pre-signal rescan and all gate reevaluation | PARTIAL | Lease-bound single-use diagnostic ticket checks a newer latest frame and re-evaluates all gates under the State lock; replay, expiration and revisions fail closed, Android can request it. No reliable fresh-source acquisition, matching OCR/geometry/scale/candle/timeframe/closure, trusted source or directional publication; this is not a final pre-signal rescan. |
