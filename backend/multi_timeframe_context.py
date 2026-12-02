@@ -1,4 +1,4 @@
-"""Causal, unconfirmed comparison of independently supplied historical candles.
+"""Causal, unconfirmed comparison of separately supplied historical candle claims.
 
 This is an opt-in, in-memory research primitive, not a feed, a persistence
 layer, or an input to the signal gates. Labels and bar closure are claims.
@@ -19,8 +19,10 @@ def compare_closed_bars(streams, *, account_context, asset, as_of):
     Each stream supplies its own identity and rows. Require an exact current
     closed interval, not a stale substitute; incomplete/future bars never enter
     the evidence. Result is descriptive candle-body agreement, not trend or
-    source verification. Missing/neutral evidence is UNKNOWN, disagreement is
-    distinct. The evidence hash is reproducibility only, not authentication.
+    source verification. Separate inputs do not establish independent sources or
+    verified timeframes. Missing/neutral evidence is UNKNOWN; agreement or
+    disagreement describes claims only, never live confirmation. The evidence
+    hash is reproducibility only, not authentication.
     """
     if (account_context not in ('DEMO', 'REAL') or not isinstance(asset, str) or asset not in PERSONAL_FOREX_CANDIDATES or
             not isinstance(streams, list) or not 2 <= len(streams) <= 7):

@@ -126,7 +126,7 @@ class MainActivity : Activity() {
         val allowEstimate = CheckBox(this).apply { text = "Enable a single unverified pixel price estimate for this session" }
         column.addView(allowEstimate)
         val sendEstimate = CheckBox(this).apply {
-            text = "Also send this one-frame unverified estimated OHLC to the pinned same-phone bridge for this session. No screenshot or OCR text is sent; this is not broker data."
+            text = "Also send this one-frame unverified estimated OHLC to the pinned same-phone bridge for this session. The bridge may report unconfirmed single-frame shapes; no history or signal. No screenshot or OCR text is sent; this is not broker data."
         }
         column.addView(sendEstimate)
         val topY = field("Top anchor position % from crop top")

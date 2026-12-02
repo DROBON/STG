@@ -20,7 +20,7 @@ def main():
                    help='hypothetical research horizon, not a live prediction')
     p.add_argument('--as-of', required=True, help='timezone-aware replay cutoff')
     p.add_argument('--dual-market-research', action='store_true', help='use unverified NORMAL research (legacy flag); signals remain BLOCK')
-    p.add_argument('--context-csv', type=Path, help='optional independently supplied historical timeframe CSV')
+    p.add_argument('--context-csv', type=Path, help='optional second historical CSV; source and timeframe remain unverified claims')
     p.add_argument('--context-period-seconds', type=int, help='timeframe claim for context CSV')
     args = p.parse_args()
     try:

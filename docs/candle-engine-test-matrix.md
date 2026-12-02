@@ -1,5 +1,14 @@
 # Candle engine test matrix
 
+## Batch A live observation sprint traceability
+
+| Requirement | Current integration and evidence | Status / remaining gap |
+|---|---|---|
+| Authorized observation → research | With separate metadata and estimate consent, Android submits one estimated OHLC frame to the lease-bound unanchored tracker and existing single-candle shape rules; the immediate HTTPS response is UNCONFIRMED/BLOCK and Android accepts only a same-frame bounded count. `test_screen_bridge.py`, `test_local_bridge.py`, `BridgeResponsePolicyTest.kt` exercise this path with synthetic inputs. | PARTIAL: no independently anchored time, verified candle closure or continuity; no indicator, lifecycle, MTF, history or dashboard research path for live screen estimates. No device end-to-end verification. |
+| OTC live isolation | Existing NORMAL-only lease and Android inspection policy; synthetic screen test switches to OTC and rejects old/new lease. | PARTIAL: labels and target source are not independently authenticated; isolated legacy OTC research remains. |
+| Encrypted backup recovery | Existing optional AES-GCM CMS backups and SQLite validation; `test_encrypted_history_backup.py` covers wrong key, tampering, incompatible database, legacy version, account partitions and simulated failed publication for seal and unseal. | PARTIAL: no live database encryption, author authentication, secure erasure or independent audit; power-loss/physical-device recovery not tested. |
+| MTF provenance | Offline comparison is labelled as unconfirmed claimed timeframes in UI and documentation; existing replay and persistence tests cover causal alignment and disagreement. | PARTIAL: distinct CSVs and labels do not prove independent or verified timeframes; no live MTF comparison. |
+
 ## Master continuation traceability (baseline `f47852a`)
 
 Status is for the complete requirement, not merely existence of a unit-tested helper. Live outputs remain WAIT/BLOCK.
@@ -42,7 +51,7 @@ The binary complete-group closure count is **0/18 (0%)** for full implementation
 | G Patterns/zones | PARTIAL | `pattern_research_lifecycle.py`, `pattern_history.py`, `zone_research_lifecycle.py`, `zone_history.py`, replay/dashboard | `test_chart_pattern_shapes.py`, `test_pattern_history.py`, `test_zone_history.py`, HTTPS/Node | Generic unconfirmed historical lifecycles persist for emitted shapes and prior-pivot zones/proxies; calibrated pattern-specific validation, true supply/demand and live lifecycle remain absent. |
 | H News/volatility/risk | PARTIAL | `risk_controls.py`, `indicators.py`, dashboard | `test_risk_controls.py`, `test-risk-preview.js` | Manual data and preview only; no verified complete calendar, real loss history or session enforcement. |
 | I Statistics/validation | PARTIAL | `dual_market_research.py`, `early_research.py`, `detection_history.py` | `test_dual_market_research.py`, `test_early_research.py` | Hypothetical walk-forward only; no verified account performance/calibration/forward sample. |
-| J Backup/restore | PARTIAL | `history_backup.py` CLI, existing SQLite histories | `test_history_backup.py`: CLI, WAL, integrity, account partition, collision, interrupted publication and refusal of incompatible versions | Binary snapshots only into new private filenames; no in-place merge, account-specific export, encryption or multi-database atomicity. |
+| J Backup/restore | PARTIAL | `history_backup.py` CLI, existing SQLite histories | `test_history_backup.py` and `test_encrypted_history_backup.py`: CLI, WAL, integrity, account partition, corruption, legacy formats and interrupted publication | Optional encrypted envelopes and plaintext snapshots into new private filenames; no live database encryption, author authentication, in-place merge, account-specific export, secure erasure or multi-database atomicity. |
 | K Android integration | PARTIAL | capture/OCR/bridge/bubble Android classes, local Python bridge | Kotlin unit CI, HTTPS tests | No anchored candle-to-signal path or on-device end-to-end proof. |
 | L Security | PARTIAL | loopback TLS, token, private SQLite, bounds and explicit consent | `test_local_bridge.py`, Kotlin policy tests | No independent audit, device network audit, dependency vulnerability review or release assurance. |
 | Market/source compatibility | EXTERNAL_BLOCKED | research-only provider and screen claims | source parser/schema tests | No independently authorized compatible feed, verified account/chart identity or physical device. |

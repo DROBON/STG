@@ -200,6 +200,17 @@ object BackendBridge {
                 val candleState = BridgeResponsePolicy.screenCandleTracking(tracking?.optString("status"), tracking?.optString("identity"),
                     tracking?.optString("timeframe"), tracking?.optString("scale"), tracking?.optString("closure"),
                     tracking?.optString("decision"), work.geometry, work.estimate != null)
+                val research = diagnostic.optJSONObject("single_frame_research")
+                val rawShapes = research?.optJSONArray("shapes")
+                val shapeValues = if (rawShapes != null && rawShapes.length() <= 9) {
+                    val entries = (0 until rawShapes.length()).map { rawShapes.opt(it) }
+                    if (entries.all { it is String }) entries.filterIsInstance<String>() else null
+                } else null
+                val shapeCount = BridgeResponsePolicy.screenResearchCount(research?.optString("status"), research?.optString("source"),
+                    research?.optString("identity"), research?.optString("closure"), research?.optString("confirmation"),
+                    research?.optString("decision"), research?.optString("indicators"), research?.optString("zones"),
+                    research?.optString("multi_timeframe"), research?.optLong("frame_id", -1) ?: -1, work.frameId,
+                    shapeValues, work.estimate != null && candleState == "UNANCHORED")
                 var rechecked = false
                 // A server-side diagnostic recheck consumes a ticket against a later
                 // frame while holding its revision lock; it can never authorize a signal.
@@ -234,7 +245,8 @@ object BackendBridge {
                 if (currentScreen(work)) work.result((if (rechecked)
                     "Backend WAIT: a newer unverified frame was rechecked."
                     else "Backend WAIT: screen metadata is an unverified client claim.") +
-                    " Candle state $candleState; identity, timeframe, scale and closure UNKNOWN; no signal.")
+                    " Candle state $candleState; identity, timeframe, scale and closure UNKNOWN; no signal." +
+                    (if (shapeCount == null) "" else " Single-frame research: $shapeCount unconfirmed shapes; no time series or verified closure."))
             } catch (_: Exception) {
                 synchronized(this) { if (screenEpoch == work.epoch) { screenLease = null; screenRescan = null } }
                 if (currentScreen(work)) work.result("Backend screen diagnostic unavailable; WAIT. Retry on a later frame.")

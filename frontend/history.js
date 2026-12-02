@@ -261,7 +261,7 @@
               item.classification !== 'HISTORICAL_UNVERIFIED_RESEARCH' || item.confirmation !== 'UNCONFIRMED' ||
               item.decision !== 'BLOCK' || item.probability !== null || !['AGREE','DISAGREE','UNKNOWN'].includes(item.status)) continue;
           const row = document.createElement('li');
-          row.textContent = `OFFLINE UNCONFIRMED · ${account} claim · ${ev.asset_claim} · ${ev.as_of} · candle bodies ${item.status} · BLOCK`;
+          row.textContent = `OFFLINE UNCONFIRMED · ${account} claim · ${ev.asset_claim} · ${ev.as_of} · unverified timeframe claims, candle bodies ${item.status} · BLOCK`;
           mtfList.append(row);
         }
         if (Array.isArray(data.disagreements)) {

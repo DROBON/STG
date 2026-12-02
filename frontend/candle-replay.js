@@ -87,7 +87,7 @@
             ` · EMA 9/20/50/200 ${fmt(technical.ema_9)}/${fmt(technical.ema_20)}/${fmt(technical.ema_50)}/${fmt(technical.ema_200)} · RSI ${fmt(technical.rsi_14)} · ATR ${fmt(technical.atr_14_wilder)} · ADX ${fmt(technical.adx_14_wilder)}` : '') +
           (names ? ` · unconfirmed: ${names}` : '') + (chartShapes ? ` · unconfirmed chart shapes: ${chartShapes}` : '') +
           (extraHints ? ` · historical hypotheses: ${extraHints} (unconfirmed, no probability)` : '') +
-          (mtfText ? ` · unconfirmed multi-timeframe candle-body context: ${mtfText}` : '') +
+          (mtfText ? ` · unconfirmed multi-timeframe candle-body context: ${mtfText} (timeframe claims unverified; not independent confirmation)` : '') +
           (gates ? ` · research gates: ${gates}` : '');
         list.append(line);
       }

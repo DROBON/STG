@@ -59,6 +59,23 @@ class BridgeResponsePolicyTest {
         assertEquals("INVALID", sync("INVALID", geometry = "BLANK_FRAME", estimate = false))
         assertEquals("UNKNOWN", sync("VERIFIED"))
     }
+    @Test fun singleFrameResearchIsBoundedUnconfirmedAndSameFrameOnly() {
+        fun count(status: String = "SINGLE_FRAME_UNVERIFIED", source: String = "SCREEN_ESTIMATED",
+                  identity: String = "UNKNOWN", closure: String = "UNKNOWN", confirmation: String = "UNCONFIRMED",
+                  decision: String = "BLOCK", indicators: String = "UNKNOWN", zones: String = "UNKNOWN",
+                  mtf: String = "UNKNOWN", frame: Long = 4, expected: Long = 4,
+                  shapes: List<String>? = listOf("DOJI"), estimate: Boolean = true) =
+            BridgeResponsePolicy.screenResearchCount(status, source, identity, closure, confirmation, decision,
+                indicators, zones, mtf, frame, expected, shapes, estimate)
+        assertEquals(1, count())
+        assertEquals(0, count(shapes = emptyList()))
+        assertNull(count(frame = 3)); assertNull(count(estimate = false)); assertNull(count(closure = "CLOSED"))
+        assertNull(count(identity = "VERIFIED")); assertNull(count(confirmation = "CONFIRMED"))
+        assertNull(count(decision = "CALL")); assertNull(count(source = "VERIFIED_FEED"))
+        assertNull(count(indicators = "READY")); assertNull(count(zones = "READY")); assertNull(count(mtf = "AGREE"))
+        assertNull(count(shapes = listOf("BULLISH_ENGULFING"))) // requires prior candle
+        assertNull(count(shapes = listOf("DOJI", "DOJI"))); assertNull(count(shapes = null))
+    }
     @Test fun chartSessionRequiresUuidTimeframeAndEligibleGeometry() {
         val id = "12345678-1234-4abc-8def-123456789abc"
         assertTrue(BridgeResponsePolicy.screenChartSessionAllowed(null, null, "INVALID"))

@@ -55,6 +55,21 @@ object BridgeResponsePolicy {
         }
     }
 
+    /** Only a same-frame, single-candle descriptive count, never a signal or verified pattern. */
+    fun screenResearchCount(status: String?, source: String?, identity: String?, closure: String?,
+                            confirmation: String?, decision: String?, indicators: String?, zones: String?, mtf: String?,
+                            frame: Long, expectedFrame: Long, shapes: List<String>?, estimateSent: Boolean): Int? {
+        val singleShapes = setOf("DOJI", "DRAGONFLY_DOJI", "GRAVESTONE_DOJI", "LONG_LEGGED_DOJI",
+            "HAMMER_OR_BULLISH_PIN_SHAPE", "SHOOTING_STAR_OR_BEARISH_PIN_SHAPE", "BULLISH_MARUBOZU",
+            "BEARISH_MARUBOZU", "SPINNING_TOP")
+        if (!estimateSent || frame != expectedFrame || frame <= 0 || status != "SINGLE_FRAME_UNVERIFIED" ||
+            source != "SCREEN_ESTIMATED" || identity != "UNKNOWN" || closure != "UNKNOWN" ||
+            confirmation != "UNCONFIRMED" || decision != "BLOCK" || indicators != "UNKNOWN" ||
+            zones != "UNKNOWN" || mtf != "UNKNOWN" || shapes == null || shapes.size > singleShapes.size ||
+            shapes.toSet().size != shapes.size || shapes.any { it !in singleShapes }) return null
+        return shapes.size
+    }
+
     fun screenChartSessionAllowed(session: String?, seconds: Int?, geometry: String): Boolean =
         session == null || (seconds != null && screenTimeframeAllowed(seconds, geometry) &&
             session.matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")))

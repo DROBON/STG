@@ -469,6 +469,13 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(response['status']['signal'], 'WAIT')
         self.assertEqual(response['status']['screen_diagnostic']['classification'], 'CLIENT_CLAIM')
         self.assertEqual(next(g for g in response['status']['gate_evaluation']['gates'] if g['id'] == 'SCREEN_CURRENT')['status'], 'UNKNOWN')
+        research = response['status']['screen_diagnostic']['single_frame_research']
+        self.assertEqual((research['status'], research['frame_id'], research['confirmation'], research['decision']),
+                         ('SINGLE_FRAME_UNVERIFIED', 1, 'UNCONFIRMED', 'BLOCK'))
+        self.assertEqual(research['closure'], 'UNKNOWN')
+        code, later = self.call('GET', '/api/status')
+        self.assertEqual(code, 200)
+        self.assertEqual(later['status']['screen_diagnostic']['single_frame_research'], {'status':'UNKNOWN', 'decision':'BLOCK'})
         candle_gate = next(g for g in response['status']['gate_evaluation']['gates'] if g['id'] == 'CANDLE_INTEGRITY')
         self.assertEqual(candle_gate['status'], 'UNKNOWN'); self.assertEqual(candle_gate['evidence_source'], 'SCREEN_ESTIMATED')
         tf_gate = next(g for g in response['status']['gate_evaluation']['gates'] if g['id'] == 'TIMEFRAME_VERIFIED')

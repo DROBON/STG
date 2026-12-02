@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from backend.detection_history import DetectionHistory
 from backend.history_backup import encrypted_snapshot
@@ -91,6 +92,30 @@ class EncryptedBackupTests(unittest.TestCase):
             encrypted_snapshot('unseal','detections',sealed,self.root / 'bad.db',self.cert,wrong_key)
         self.assertFalse((self.root / 'bad.db').exists())
         self.assertEqual(list(self.root.glob('.stg-secure-*')), [])
+
+    def test_interrupted_publication_preserves_source_and_cleans_temporaries(self):
+        sealed, restored = self.root / 'sealed.cms', self.root / 'restored.db'
+        real_link = os.link
+        def fail_destination(target):
+            def link(src, dst, **kwargs):
+                if Path(dst) == target:
+                    raise OSError('simulated interrupted publication')
+                return real_link(src, dst, **kwargs)
+            return link
+        with patch('backend.history_backup.os.link', side_effect=fail_destination(sealed)):
+            with self.assertRaises(OSError): encrypted_snapshot('seal','detections',self.source,sealed,self.cert)
+        self.assertFalse(sealed.exists())
+        self.assertEqual(len(DetectionHistory(self.source).recent()), 1)
+        self.assertEqual(list(self.root.glob('.stg-secure-*')), [])
+        encrypted_snapshot('seal','detections',self.source,sealed,self.cert)
+        before = sealed.read_bytes()
+        with patch('backend.history_backup.os.link', side_effect=fail_destination(restored)):
+            with self.assertRaises(OSError): encrypted_snapshot('unseal','detections',sealed,restored,self.cert,self.key)
+        self.assertFalse(restored.exists())
+        self.assertEqual(sealed.read_bytes(), before)
+        self.assertEqual(list(self.root.glob('.stg-secure-*')), [])
+        encrypted_snapshot('unseal','detections',sealed,restored,self.cert,self.key)
+        self.assertEqual(len(DetectionHistory(restored).recent()), 1)
 
     def test_rejects_unauthenticated_cms(self):
         raw = self.root / 'unauthenticated.cms'

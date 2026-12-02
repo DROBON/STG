@@ -85,6 +85,29 @@ class ScreenBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 2, self.now + 1, estimate=invalid), self.now + 1)
         self.assertEqual(self.s.status(self.now + 1)['screen_diagnostic']['status'], 'UNAVAILABLE')
 
+    def test_same_frame_research_is_unconfirmed_ephemeral_and_has_no_history(self):
+        lease = start(self.s, self.now)
+        estimate = {'open':'1.10', 'high':'1.20', 'low':'1.00', 'close':'1.10'}
+        result = self.s.screen_frame(frame(lease, 1, self.now, estimate=estimate), self.now)
+        research = result['screen_diagnostic']['single_frame_research']
+        self.assertEqual(research['shapes'], ['DOJI', 'LONG_LEGGED_DOJI', 'SPINNING_TOP'])
+        self.assertEqual((research['status'], research['frame_id'], research['source']),
+                         ('SINGLE_FRAME_UNVERIFIED', 1, 'SCREEN_ESTIMATED'))
+        self.assertEqual((research['identity'], research['closure'], research['confirmation'], research['decision']),
+                         ('UNKNOWN', 'UNKNOWN', 'UNCONFIRMED', 'BLOCK'))
+        self.assertEqual((research['indicators'], research['zones'], research['multi_timeframe']),
+                         ('UNKNOWN', 'UNKNOWN', 'UNKNOWN'))
+        self.assertEqual(result['signal'], 'WAIT')
+        self.assertNotIn('1.10', str(result)); self.assertNotIn('DOJI', str(self.s.screen_lease))
+        self.assertEqual(self.s.status(self.now)['screen_diagnostic']['single_frame_research'],
+                         {'status':'UNKNOWN', 'decision':'BLOCK'})
+        later = self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
+        self.assertEqual(later['screen_diagnostic']['single_frame_research']['status'], 'UNKNOWN')
+        self.s.update(event(self.now + 2, market='OTC'), self.now + 2)
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 3, self.now + 2, estimate=estimate), self.now + 2)
+        with self.assertRaises(ValueError): start(self.s, self.now + 2)
+        self.assertEqual(self.s.status(self.now + 2)['signal'], 'WAIT')
+
     def test_opt_in_timeframe_ocr_claim_never_becomes_verified_or_retained(self):
         lease = start(self.s, self.now)
         result = self.s.screen_frame(frame(lease, 1, self.now, timeframe_seconds=300), self.now)

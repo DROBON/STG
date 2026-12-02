@@ -8,6 +8,7 @@ TLS. Market observations remain unverified and are kept in memory briefly.
 import argparse
 import csv
 import datetime as dt
+from decimal import localcontext
 import hmac
 import json
 import math
@@ -26,11 +27,11 @@ from urllib.parse import parse_qs, urlsplit
 if __package__:
     from .evidence_provenance import LiveEvidenceLedger
     from .decision_lifecycle import WaitDecisionLifecycle
-    from .candle_intelligence import ScreenCandleTracker, price as screen_price
+    from .candle_intelligence import ScreenCandleTracker, price as screen_price, patterns as candle_patterns
 else:
     from evidence_provenance import LiveEvidenceLedger
     from decision_lifecycle import WaitDecisionLifecycle
-    from candle_intelligence import ScreenCandleTracker, price as screen_price
+    from candle_intelligence import ScreenCandleTracker, price as screen_price, patterns as candle_patterns
 
 PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
 MAX_BODY = 2048
@@ -241,6 +242,7 @@ class State:
             # The unanchored tracker retains only watermarks, never prices; no
             # candle identity, interval or closure is invented from frame time.
             tracker_evidence = None
+            live_research = None
             if estimate is not None:
                 tracker_frame = {'frame_id':request['frame_id'],
                                  'observed_at':dt.datetime.fromtimestamp(observed_at, dt.timezone.utc).isoformat(),
@@ -250,8 +252,23 @@ class State:
                 if track['status'] != 'UNANCHORED' or tracker_evidence is None:
                     self.screen_lease = None
                     raise ValueError('invalid screen estimate')
-            # Evidence and OHLC are evaluated for this response only.
-            return self._status(now, tracker_evidence=tracker_evidence, timeframe_claim=timeframe)
+                # A single screen estimate can support only single-candle shape
+                # research. It is not a time series, indicator input, closed
+                # candle, trading signal, or independently verified chart.
+                with localcontext() as ctx:
+                    ctx.prec = 60
+                    bar = {k:screen_price(estimate[name]) for k, name in
+                           (('o','open'), ('h','high'), ('l','low'), ('c','close'))}
+                    shapes = candle_patterns(bar, [])
+                live_research = {'status':'SINGLE_FRAME_UNVERIFIED', 'frame_id':request['frame_id'],
+                                 'source':'SCREEN_ESTIMATED', 'identity':'UNKNOWN', 'closure':'UNKNOWN',
+                                 'confirmation':'UNCONFIRMED', 'decision':'BLOCK',
+                                 'shapes':[shape['name'] for shape in shapes],
+                                 'indicators':'UNKNOWN', 'zones':'UNKNOWN', 'multi_timeframe':'UNKNOWN'}
+            # Evidence, shapes and OHLC exist only in this response; a later
+            # status read cannot revive them or append them to historical data.
+            return self._status(now, tracker_evidence=tracker_evidence, timeframe_claim=timeframe,
+                                live_research=live_research)
 
     def start_screen_rescan(self, request, now=None):
         """Start a revocable, diagnostic-only fresh-frame recheck; never authorize signals."""
@@ -345,7 +362,7 @@ class State:
         with self.lock:
             return self._status(time.time() if now is None else now)
 
-    def _status(self, now, tracker_evidence=None, timeframe_claim=None, rescan_frame=None):
+    def _status(self, now, tracker_evidence=None, timeframe_claim=None, rescan_frame=None, live_research=None):
         event = self.event
         if event and not -5 <= now - event['timestamp'] <= TTL:
             self.event_invalid = True
@@ -387,6 +404,7 @@ class State:
                 'generation': self.generation, 'observation_revision': self.observation_revision, 'observation_instance': self._instance,
                 'screen_diagnostic': ({**screen, 'classification':'CLIENT_CLAIM', 'decision':'WAIT', 'timeframe':'UNKNOWN',
                                        'candle_closure':'UNKNOWN',
+                                       'single_frame_research':live_research if live_research is not None else {'status':'UNKNOWN', 'decision':'BLOCK'},
                                        'candle_tracking':{'status':('UNANCHORED' if tracker_evidence is not None else
                                                                    'UNKNOWN' if screen['geometry_status'] == 'PARTIAL' else 'INVALID'),
                                                           'identity':'UNKNOWN', 'timeframe':'UNKNOWN', 'scale':'UNKNOWN',
