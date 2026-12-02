@@ -32,6 +32,20 @@ class ChartObservationIdentityTest {
         assertEquals("UNKNOWN", sample(g, 7, 7000, market = "OTC").status)
         assertEquals("UNKNOWN", sample(g, 8, 8000, pair = "GBP/USD").status)
     }
+    @Test fun ambiguityAndGapRequireNewSessionEvenWhenClaimReturns() {
+        val g = ChartObservationIdentity()
+        sample(g, 1, 1000)
+        val first = sample(g, 2, 2000)
+        assertEquals("UNKNOWN", sample(g, 3, 3000, period = null).status)
+        assertEquals("BASELINE", sample(g, 4, 4000).status)
+        val second = sample(g, 5, 5000)
+        assertEquals("CLAIM_UNVERIFIED", second.status)
+        assertNotEquals(first.sessionId, second.sessionId)
+        assertEquals("BASELINE", sample(g, 6, 16001).status)
+        val third = sample(g, 7, 17000)
+        assertEquals("CLAIM_UNVERIFIED", third.status)
+        assertNotEquals(second.sessionId, third.sessionId)
+    }
     @Test fun staleDuplicateReorderedAndInterruptedFramesFailClosed() {
         val g = ChartObservationIdentity()
         sample(g, 1, 1000); sample(g, 2, 2000)

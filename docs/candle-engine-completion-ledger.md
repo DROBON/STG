@@ -1,5 +1,9 @@
 # Candle engine completion ledger
 
+## Batch A current follow-up
+
+Batch A remains **OPEN**. Optional offline AES-256-GCM encrypted backup envelopes are now implemented alongside unchanged plaintext SQLite backup/restore; synthetic roundtrip, corruption, key failure, legacy schema and account partition tests pass. Encryption does not verify the backup author/source, live databases remain plaintext, temporary plaintext may survive crashes, and security/device review remains open. The Android chart-session/timeframe scope is an ephemeral **unverified claim**, not candle identity or closure. Full screen-to-history integration, pattern-specific lifecycle, defensible zones and live MTF remain incomplete; CALL/PUT stay disabled. Android CI on `629e746` failed at dependency resolution with HTTP 429 before compilation, so its Kotlin changes are not yet verified; later push CI must be checked separately.
+
 ## Personal Real-Forex scope update (supersedes earlier dual-market product policy)
 
 The personal dashboard/CLI now rejects OTC and requires an explicit Demo/Real **user claim** for historical research. The backend refuses OTC screen leases and Android refuses OTC pixel inspection even if a legacy opt-in is sent. Historical outcomes can be filtered by account claim; old rows migrate as UNKNOWN, and a row with an explicit conflicting account is rejected. This is not account authentication: Android live observations and existing detection/WAIT histories have UNKNOWN account context. Source and instrument availability remain unverified; no CALL/PUT. Retained `dual_market_research.py` still supports isolated legacy OTC research when invoked directly, including hypothetical walk-forward, and legacy UNKNOWN history can contain OTC. It is not called for OTC by the personal API/CLI. Full repository-level removal of every legacy OTC prediction capability is NOT claimed.
