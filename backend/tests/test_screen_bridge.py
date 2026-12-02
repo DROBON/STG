@@ -205,6 +205,28 @@ class ScreenBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':2}, self.now + 1)
 
+    def test_scoped_rescan_cannot_cross_missing_claim_or_reappear_after_unknown(self):
+        session = '12345678-1234-4abc-8def-123456789abc'
+        scope = {'timeframe_seconds':60, 'chart_session':session}
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now, **scope), self.now)
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':1}, self.now)['rescan']
+        self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
+        self.s.screen_frame(frame(lease, 3, self.now + 2, **scope), self.now + 2)
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':3}, self.now + 2)
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':3}, self.now + 2)['rescan']
+        self.s.screen_frame(frame(lease, 4, self.now + 3, **scope), self.now + 3)
+        result = self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':4}, self.now + 3)
+        self.assertEqual(result['state'], 'WAIT')
+        self.assertEqual(result['status']['screen_diagnostic']['candle_closure'], 'UNKNOWN')
+        self.s.screen_frame(frame(lease, 5, self.now + 4), self.now + 4)
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':5}, self.now + 4)['rescan']
+        self.s.screen_frame(frame(lease, 6, self.now + 5, **scope), self.now + 5)
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':6}, self.now + 5)
+        self.assertEqual(self.s.status(self.now + 5)['signal'], 'WAIT')
+
     def test_rescan_invalidates_on_revision_blank_expiry_and_stale_latest_frame(self):
         lease = start(self.s, self.now)
         self.s.screen_frame(frame(lease, 1, self.now), self.now)

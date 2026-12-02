@@ -221,8 +221,14 @@ class State:
             if has_chart_session: lease['chart_session_claim'] = chart_session
             lease['last_id'], lease['last_at'] = request['frame_id'], observed_at
             self.screen_last_at = observed_at
-            if request['geometry_status'] != 'PARTIAL':
-                lease['rescan'] = None  # Never bridge across a blank or invalid frame.
+            # A diagnostic ticket may not cross a scoped/unknown transition,
+            # including an intervening frame, even if the old claim reappears.
+            # No claim on a frame is not evidence that the chart stayed put.
+            ticket = lease['rescan']
+            current_scope = chart_session if has_chart_session else None
+            if (request['geometry_status'] != 'PARTIAL' or
+                    (ticket is not None and ticket['chart_session_claim'] != current_scope)):
+                lease['rescan'] = None
             lease['frame'] = {'frame_id':request['frame_id'], 'observed_at':observed_at, 'acquired_at':now,
                               'expires_at':min(observed_at + 6, lease['expires_at']),
                               'geometry_status':request['geometry_status'], 'candidates':request['candidates'],
@@ -262,8 +268,10 @@ class State:
                     lease['frame']['geometry_status'] != 'PARTIAL'):
                 raise ValueError('rescan baseline unavailable')
             token = secrets.token_hex(16)
+            context = lease['frame']['chart_context']
             lease['rescan'] = {'id':token, 'frame_id':request['frame_id'],
                                'observed_at':lease['frame']['observed_at'], 'issued_at':now,
+                               'chart_session_claim':context.get('session_claim'),
                                'expires_at':min(now + 5, lease['frame']['expires_at'], lease['expires_at'])}
             return {'rescan':token, 'state':'WAIT', 'classification':'CLIENT_CLAIM'}
 
