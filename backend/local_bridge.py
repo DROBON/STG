@@ -35,6 +35,7 @@ PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
 MAX_BODY = 2048
 TTL = 15
 SESSION_TTL = 900
+MAX_CLIENTS = 32
 SCAN_STATUSES = frozenset({'UNREPORTED', 'SCAN_STOPPED', 'SCAN_INTERRUPTED', 'SCREEN_LOCKED',
                            'SCREEN_UNAVAILABLE', 'TARGET_NOT_FOREGROUND', 'SETTINGS_REQUIRED',
                            'RESYNC_REQUIRED', 'HEADER_UNAVAILABLE', 'MARKET_NOT_DETECTED',
@@ -287,11 +288,30 @@ class LocalServer(ThreadingHTTPServer):
             raise ValueError('loopback only')
         super().__init__(address, Handler)
         self.token = token
+        self.client_slots = threading.BoundedSemaphore(MAX_CLIENTS)
         self.state = state or State()
         self.outcome_history = outcome_history
         self.session_lock = threading.Lock()
         self.sessions = {}
         self.login_attempts = []
+
+    def process_request(self, request, client_address):
+        # A finite worker budget prevents idle local connections from creating
+        # unbounded threads; handler socket timeouts still bound occupied slots.
+        if not self.client_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.client_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.client_slots.release()
 
     def issue_session(self):
         now = time.monotonic()

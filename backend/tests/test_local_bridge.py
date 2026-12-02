@@ -10,8 +10,10 @@ import threading
 import time
 import unittest
 from urllib.parse import urlencode
+from unittest.mock import patch
+from http.server import ThreadingHTTPServer
 
-from backend.local_bridge import LocalServer, State, TTL
+from backend.local_bridge import LocalServer, State, TTL, MAX_CLIENTS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -23,6 +25,25 @@ def event(asset='EUR/USD', kind='NORMAL', when=None, **extra):
 
 
 class StateTests(unittest.TestCase):
+    def test_server_worker_limit_and_exception_release(self):
+        server = LocalServer(('127.0.0.1', 0), b'x' * 32)
+        self.addCleanup(server.server_close)
+        with patch.object(ThreadingHTTPServer, 'process_request') as spawn, patch.object(server, 'shutdown_request') as close:
+            for _ in range(MAX_CLIENTS): server.process_request(None, ('127.0.0.1', 1))
+            self.assertEqual(spawn.call_count, MAX_CLIENTS)
+            server.process_request(None, ('127.0.0.1', 1)); close.assert_called_once_with(None)
+            with patch.object(ThreadingHTTPServer, 'process_request_thread'):
+                server.process_request_thread(None, ('127.0.0.1', 1))
+            server.process_request(None, ('127.0.0.1', 1)); self.assertEqual(spawn.call_count, MAX_CLIENTS + 1)
+            # Release one slot, fail thread start, and verify the slot is returned.
+            with patch.object(ThreadingHTTPServer, 'process_request_thread'):
+                server.process_request_thread(None, ('127.0.0.1', 1))
+            spawn.side_effect = RuntimeError('cannot start worker')
+            with self.assertRaises(RuntimeError): server.process_request(None, ('127.0.0.1', 1))
+            spawn.side_effect = None
+            server.process_request(None, ('127.0.0.1', 1))
+            self.assertEqual(spawn.call_count, MAX_CLIENTS + 3)
+
     def test_switch_is_wait_and_generation_changes(self):
         state = State(); now = time.time()
         first = state.update(event(when=now), now)
