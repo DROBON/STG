@@ -40,6 +40,26 @@ object OcrFieldParser {
         }
     }
 
+    /** Recheck provider output against the exact crop/frame before any claim is consumed. */
+    fun validateResult(result: OcrProvider.Result, field: String, frameId: Long, observedAtMs: Long,
+                       nowMs: Long, width: Int, height: Int): OcrProvider.Result {
+        fun unknown() = OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, reason = "Unusable or mismatched OCR result")
+        if (field !in setOf("header", "timeframe", "price") || frameId <= 0 || observedAtMs <= 0 ||
+            result.frameId != frameId || result.observedAtMs != observedAtMs || nowMs < observedAtMs ||
+            nowMs - observedAtMs > MAX_AGE_MS || width !in 1..1024 || height !in 1..1024 ||
+            width.toLong() * height > 500000) return unknown()
+        if (result.status == "OCR_FAILED") return OcrProvider.Result("OCR_FAILED", frameId, observedAtMs, reason = "Local OCR unavailable")
+        if (result.status != "OCR_ESTIMATE") return unknown()
+        val confidence = result.confidence ?: return unknown()
+        val text = result.text ?: return unknown()
+        val value = selectRecognized(field, text, confidence, observedAtMs, nowMs) ?: return unknown()
+        val box = result.bounds ?: return unknown()
+        if (box.size != 4 || box[0] <= 0 || box[1] <= 0 || box[2] <= box[0] || box[3] <= box[1] ||
+            box[2] >= width || box[3] >= height) return unknown()
+        return OcrProvider.Result("OCR_ESTIMATE", frameId, observedAtMs, value, confidence,
+            "Unverified on-device OCR; confidence is not correctness", box.toList())
+    }
+
     /** A disagreement blocks the frame; agreement is not independent verification. */
     fun conflictsWithHeader(ocrHeader: String?, expectedPair: String, expectedMarket: String): Boolean {
         val candidate = ocrHeader?.let { MarketHeaderParser.parse(it) } ?: return false

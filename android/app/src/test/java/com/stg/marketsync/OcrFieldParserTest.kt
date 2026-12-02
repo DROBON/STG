@@ -37,6 +37,30 @@ class OcrFieldParserTest {
         assertNull(OcrFieldParser.selectRecognized("countdown", "00:30", .95f, 1000, 1001))
         assertNull(OcrFieldParser.selectRecognized("header", "EUR/USD OTC", Float.NaN, 1000, 1001))
     }
+    @Test fun providerResultsMustMatchFrameTimeCropAndTypedConfidence() {
+        val original = OcrProvider.Result("OCR_ESTIMATE", 7, 1000, "EUR/USD NORMAL", .95f, "not proof", listOf(1, 1, 8, 8))
+        fun check(value: OcrProvider.Result = original, field: String = "header", now: Long = 1100,
+                  width: Int = 20, height: Int = 20) =
+            OcrFieldParser.validateResult(value, field, 7, 1000, now, width, height)
+        assertEquals("OCR_ESTIMATE", check().status)
+        assertEquals("EUR/USD NORMAL", check().text)
+        assertEquals("OCR_UNKNOWN", check(original.copy(frameId = 6)).status)
+        assertEquals("OCR_UNKNOWN", check(original.copy(observedAtMs = 999)).status)
+        assertEquals("OCR_UNKNOWN", check(now = 6001).status)
+        assertEquals("OCR_UNKNOWN", check(now = 999).status)
+        assertEquals("OCR_UNKNOWN", check(original.copy(confidence = .89f)).status)
+        assertEquals("OCR_UNKNOWN", check(original.copy(confidence = Float.NaN)).status)
+        assertEquals("OCR_UNKNOWN", check(original.copy(bounds = listOf(0, 1, 8, 8))).status)
+        assertEquals("OCR_UNKNOWN", check(original.copy(bounds = listOf(1, 1, 20, 8))).status)
+        assertEquals("OCR_UNKNOWN", check(original.copy(bounds = null)).status)
+        assertEquals("OCR_UNKNOWN", check(original, field = "timeframe").status)
+        val unknown = check(original.copy(status = "OCR_UNKNOWN", text = "sensitive raw text"))
+        assertEquals("OCR_UNKNOWN", unknown.status); assertNull(unknown.text); assertNull(unknown.bounds)
+        assertEquals("OCR_FAILED", check(original.copy(status = "OCR_FAILED")).status)
+        assertEquals("OCR_UNKNOWN", check(width = 1025).status)
+        val tf = original.copy(text = "4H")
+        assertEquals("240m", check(tf, "timeframe").text)
+    }
     @Test fun marketOcrConflictBlocksButAgreementDoesNotVerify() {
         assertTrue(OcrFieldParser.conflictsWithHeader("EUR/USD OTC", "EUR/USD", "NORMAL"))
         assertTrue(OcrFieldParser.conflictsWithHeader("GBP/USD NORMAL", "EUR/USD", "NORMAL"))

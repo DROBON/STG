@@ -281,7 +281,9 @@ class ScreenCaptureService : Service() {
                                     try {
                                         for (yy in 0 until oh) System.arraycopy(pixels, (ot + yy) * w + ol, cropPixels, yy * ow, ow)
                                         val provider = ocr ?: LocalTextOcr(applicationContext).also { ocr = it }
-                                        val read = provider.recognize(cropPixels, ow, oh, currentFrameId, observedAt)
+                                        val raw = provider.recognize(cropPixels, ow, oh, currentFrameId, observedAt)
+                                        val read = OcrFieldParser.validateResult(raw, "price", currentFrameId, observedAt,
+                                            System.currentTimeMillis(), ow, oh)
                                         ocrResult = read
                                         if (read.status == "OCR_FAILED") ocrFailed = true
                                         ocrText = if (read.text != null) "${read.status}: ${read.text} (unverified, model confidence ${read.confidence}, crop-relative box ${read.bounds})" else "${read.status}: ${read.reason}"
@@ -398,7 +400,8 @@ class ScreenCaptureService : Service() {
                     ((buffer.get(pos + 1).toInt() and 255) shl 8) or (buffer.get(pos + 2).toInt() and 255)
             }
             val provider = ocr ?: LocalTextOcr(applicationContext).also { ocr = it }
-            return provider.recognizeField(region, w, h, frameId, observedAt, field)
+            val raw = provider.recognizeField(region, w, h, frameId, observedAt, field)
+            return OcrFieldParser.validateResult(raw, field, frameId, observedAt, System.currentTimeMillis(), w, h)
         } finally { region.fill(0) }
     }
 
