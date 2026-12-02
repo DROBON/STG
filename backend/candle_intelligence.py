@@ -486,8 +486,16 @@ def causal_price_context(history, prior_swings):
             for group in groups:
                 lo, hi = min(group), max(group)
                 touched = current['l'] <= hi and current['h'] >= lo
+                # These are causal relations to a zone constructed from prior
+                # confirmed pivots. They are not proof of support or resistance.
+                relation = ('CLOSE_CROSSED_ABOVE' if previous['c'] <= hi and current['c'] > hi else
+                            'CLOSE_CROSSED_BELOW' if previous['c'] >= lo and current['c'] < lo else
+                            'RETEST_FROM_ABOVE_SHAPE' if previous['c'] > hi and touched and current['c'] > hi else
+                            'RETEST_FROM_BELOW_SHAPE' if previous['c'] < lo and touched and current['c'] < lo else
+                            'RANGE_TOUCH' if touched else 'NO_CONTACT')
                 result['zones'].append({'kind': kind, 'lower': str(lo), 'upper': str(hi), 'pivot_count': len(group),
                                         'current_range_intersects': touched, 'distance_from_close': str(current['c'] - (lo + hi) / 2),
+                                        'current_relation':relation, 'confirmation':'UNVERIFIED',
                                         'status': 'UNVERIFIED_HEURISTIC'})
         result['zones'] = result['zones'][-24:]
     if len(history) >= 13:

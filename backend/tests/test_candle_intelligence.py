@@ -184,6 +184,21 @@ class CandleIntelligenceTests(unittest.TestCase):
         self.assertEqual(out['breakout_observations'], ['CLOSE_ABOVE_CONFIRMED_HIGH'])
         self.assertIn('not verified zones', out['note'])
 
+    def test_zone_relations_are_causal_unverified_shapes_not_signal_authority(self):
+        pivots = [{'kind':'SWING_HIGH','price':'3'}, {'kind':'SWING_LOW','price':'1'}]
+        def bar(o, h, l, c): return {k:Decimal(v) for k,v in zip(('o','h','l','c'), (o,h,l,c))}
+        previous = bar('2.5','2.9','2.2','2.8')
+        crossed = bar('2.8','3.2','2.7','3.1')
+        zones = causal_price_context([previous, crossed], pivots)['zones']
+        resistance = next(z for z in zones if z['kind'] == 'RESISTANCE')
+        self.assertEqual(resistance['current_relation'], 'CLOSE_CROSSED_ABOVE')
+        self.assertEqual(resistance['confirmation'], 'UNVERIFIED')
+        retest = causal_price_context([bar('3.1','3.3','2.9','3.2'), bar('3.2','3.4','2.9','3.1')], pivots)
+        self.assertEqual(next(z for z in retest['zones'] if z['kind'] == 'RESISTANCE')['current_relation'], 'RETEST_FROM_ABOVE_SHAPE')
+        below = causal_price_context([bar('1.3','1.4','1.0','1.2'), bar('1.2','1.3','.7','.8')], pivots)
+        self.assertEqual(next(z for z in below['zones'] if z['kind'] == 'SUPPORT')['current_relation'], 'CLOSE_CROSSED_BELOW')
+        self.assertTrue(all(z['status'] == 'UNVERIFIED_HEURISTIC' for z in zones))
+
     def test_causal_break_and_rejection_shapes_use_only_previously_confirmed_swings(self):
         swings = [{'kind':'SWING_HIGH','price':'2'}, {'kind':'SWING_HIGH','price':'3'},
                   {'kind':'SWING_LOW','price':'1'}, {'kind':'SWING_LOW','price':'1.5'}]
