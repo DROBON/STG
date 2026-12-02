@@ -17,7 +17,7 @@ const vm = require('node:vm');
   const document = {hidden:false, getElementById:id => elements[id], createElement:() => ({textContent:''}),
     addEventListener:(name, cb) => {handlers[name] = cb;}};
   let next = {ok:true, json:async () => ({research:{signal:'BLOCK', source_status:'UNVERIFIED_IMPORT', market_type_claim:'NORMAL', asset_claim:'EUR/USD', timeframe_seconds:60, account_context:'DEMO', account_verification:'USER_CLAIM_UNVERIFIED', engine_id:'REAL_RESEARCH', counts:{ANALYZED:1,MISSED:0,INCOMPLETE:0,INVALID:0},
-    cycles:[{timestamp:'2026-01-01T00:00:00Z',cycle:'ANALYZED',reason:'MARKET_NOT_VERIFIED', microstructure:{direction:'BULLISH', body:'0.1',upper_wick:'0.2',lower_wick:'0.3'}, patterns:[{name:'<img>'}], causal_context:{status:'AVAILABLE_UNVERIFIED', range_regime:'MIXED', zones:[{}], events:[{kind:'<event>'}]}}]}})};
+    cycles:[{timestamp:'2026-01-01T00:00:00Z',cycle:'ANALYZED',reason:'MARKET_NOT_VERIFIED', microstructure:{direction:'BULLISH', body:'0.1',upper_wick:'0.2',lower_wick:'0.3'}, patterns:[{name:'<img>'}], chart_pattern_shapes:[{name:'DOUBLE_TOP_SHAPE', classification:'UNVERIFIED_HISTORICAL_SHAPE', confirmation:'UNCONFIRMED', directional_signal:false}, {name:'FORGED_DIRECTION', classification:'UNVERIFIED_HISTORICAL_SHAPE', confirmation:'UNCONFIRMED', directional_signal:true}], causal_context:{status:'AVAILABLE_UNVERIFIED', range_regime:'MIXED', zones:[{}], events:[{kind:'<event>'}]}}]}})};
   const ctx = {document, AbortController, Number, JSON, setTimeout:() => 1, clearTimeout:() => {}, fetch:async () => next};
   vm.runInNewContext(fs.readFileSync(__dirname + '/candle-replay.js','utf8'), ctx);
   const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -26,6 +26,8 @@ const vm = require('node:vm');
   assert.match(list.children[0].textContent, /<img>/); // rendered only as text
   assert.match(list.children[0].textContent, /unconfirmed events: <event>/);
   assert.match(list.children[0].textContent, /zones 1/);
+  assert.match(list.children[0].textContent, /unconfirmed chart shapes: DOUBLE_TOP_SHAPE/);
+  assert.doesNotMatch(list.children[0].textContent, /FORGED_DIRECTION/);
   market.value = 'OTC'; market.change();
   assert.equal(list.children.length, 0);
   form.submit({preventDefault(){}}); await tick(); // Reject response from the NORMAL engine for an OTC selection.

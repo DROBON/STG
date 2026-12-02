@@ -548,6 +548,51 @@ class TlsIntegrationTests(unittest.TestCase):
         del data['account_context']
         self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 400)
 
+    def test_chart_shapes_via_authenticated_replay_do_not_authorize_live_signal(self):
+        from backend.tests.test_candle_intelligence import row, csv_rows
+        _, headers, _ = self.login()
+        auth = {'Origin':f'https://127.0.0.1:{self.server.server_port}', 'Content-Type':'application/json',
+                'Cookie':headers['Set-Cookie'].split(';', 1)[0]}
+        highs = [2,3,5,3,2,2,2,3,5,3,2,2]
+        rows = [row(i, str(v-.5), str(v), str(.5 if i == 5 else v-1), str(v-.5)) for i,v in enumerate(highs)]
+        payload = {'csv':csv_rows(rows), 'asset':'EUR/USD', 'market_type':'NORMAL', 'period_seconds':60, 'account_context':'DEMO'}
+        status, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)
+        self.assertEqual(status, 200)
+        report = json.loads(raw)['research']
+        shape = report['cycles'][-1]['chart_pattern_shapes'][0]
+        self.assertEqual((shape['name'], shape['confirmation'], shape['directional_signal']), ('DOUBLE_TOP_SHAPE', 'UNCONFIRMED', False))
+        self.assertEqual((report['signal'], self.server.state.status()['signal']), ('BLOCK', 'WAIT'))
+        payload['market_type'] = 'OTC'
+        self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)[0], 400)
+
+    def test_opt_in_early_history_https_persistence_and_account_filters(self):
+        from backend.detection_history import EarlyResearchHistory
+        from backend.tests.test_early_research import dataset
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'early.sqlite'
+            self.server.early_history = EarlyResearchHistory(path)
+            self.addCleanup(setattr, self.server, 'early_history', None)
+            _, headers, _ = self.login()
+            cookie = headers['Set-Cookie'].split(';', 1)[0]
+            auth = {'Origin':f'https://127.0.0.1:{self.server.server_port}', 'Content-Type':'application/json', 'Cookie':cookie}
+            payload = {'csv':dataset(60), 'asset':'EUR/USD', 'market_type':'NORMAL', 'period_seconds':60, 'account_context':'DEMO'}
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/early-history?account_context=DEMO')[0], 401)
+            status, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)
+            self.assertEqual(status, 200); self.assertEqual(json.loads(raw)['research']['early_history_status'], 'RECORDED_HYPOTHESES')
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/early-history', headers={'Cookie':cookie})[0], 400)
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/early-history?account_context=DEMO&account_context=REAL', headers={'Cookie':cookie})[0], 400)
+            self.server.early_history = EarlyResearchHistory(path)  # reopen after restart
+            status, _, raw = self.raw_call('GET', '/api/dashboard/early-history?account_context=DEMO', headers={'Cookie':cookie})
+            self.assertEqual(status, 200); self.assertEqual(len(json.loads(raw)['hypotheses']), 1)
+            self.assertEqual(self.call('GET', '/api/early-history?account_context=REAL')[1]['hypotheses'], [])
+            payload['account_context'] = 'REAL'
+            self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)[0], 200)
+            self.assertEqual(len(self.call('GET', '/api/early-history?account_context=REAL')[1]['hypotheses']), 1)
+            self.assertEqual(len(self.call('GET', '/api/early-history?account_context=DEMO')[1]['hypotheses']), 1)
+            payload['market_type'] = 'OTC'
+            self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)[0], 400)
+            self.assertEqual(self.server.state.status()['signal'], 'WAIT')
+
     def test_early_research_https_remains_experimental_and_account_scoped(self):
         from backend.tests.test_early_research import dataset
         _, headers, _ = self.login()

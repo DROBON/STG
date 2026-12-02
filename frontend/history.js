@@ -101,6 +101,50 @@
     refreshOutcomes();
     setInterval(refreshOutcomes, 15000);
   }
+  const earlyStatus = document.getElementById('early-status');
+  const earlyList = document.getElementById('early-list');
+  const earlyAccount = document.getElementById('early-account');
+  if (earlyStatus && earlyList && earlyAccount) {
+    let version = 0, controller = null;
+    const clearEarly = msg => { earlyList.replaceChildren(); earlyStatus.textContent = msg; };
+    async function refreshEarly() {
+      const account = earlyAccount.value, captured = ++version;
+      if (controller) controller.abort();
+      if (document.hidden || !['DEMO','REAL'].includes(account)) { clearEarly('Offline hypotheses hidden.'); return; }
+      const request = new AbortController(); controller = request;
+      const timer = setTimeout(() => request.abort(), 4000);
+      try {
+        const response = await fetch('/api/dashboard/early-history?account_context=' + account,
+          {cache:'no-store', credentials:'same-origin', signal:request.signal});
+        if (!response.ok) throw new Error('unavailable');
+        const data = await response.json();
+        if (document.hidden || captured !== version) return;
+        if (!data.enabled) { clearEarly('Offline hypothesis recording is off.'); return; }
+        if (!Array.isArray(data.hypotheses)) throw new Error('invalid');
+        earlyList.replaceChildren();
+        for (const item of data.hypotheses.slice(0,30)) {
+          if (!item || item.account_context_claim !== account || item.market_type_claim !== 'NORMAL' ||
+              item.classification !== 'HYPOTHETICAL_UNVERIFIED_IMPORT' || item.state !== 'EXPERIMENTAL_RESEARCH_ONLY' ||
+              item.decision !== 'BLOCK' || item.probability !== null || !['Early Bullish','Early Bearish'].includes(item.category) ||
+              typeof item.prediction_at !== 'string' || item.prediction_at.length > 40 ||
+              !/^[A-Z]{3}\/[A-Z]{3}$/.test(item.asset_claim) || !Number.isInteger(item.period_seconds) ||
+              !Number.isInteger(item.horizon_seconds)) continue;
+          const row = document.createElement('li');
+          row.textContent = `OFFLINE HYPOTHETICAL · ${account} (unverified) · ${item.asset_claim} · ${item.category} · ${item.prediction_at} · ${item.horizon_seconds}s · NOT a live signal or outcome`;
+          earlyList.append(row);
+        }
+        earlyStatus.textContent = earlyList.children.length ? 'Historical research only; not a live warning.' : 'No offline hypotheses for this account.';
+      } catch (_) {
+        if (!document.hidden && captured === version) clearEarly('Offline hypothesis history unavailable.');
+      } finally { clearTimeout(timer); if (captured === version) controller = null; }
+    }
+    earlyAccount.addEventListener('change', refreshEarly);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { version++; if (controller) controller.abort(); clearEarly('Offline hypotheses hidden in background.'); }
+      else refreshEarly();
+    });
+    refreshEarly(); setInterval(refreshEarly, 15000);
+  }
   refresh();
   setInterval(refresh, 15000);
 })();

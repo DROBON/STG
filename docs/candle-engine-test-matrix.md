@@ -4,15 +4,42 @@
 
 Status is for the complete requirement, not merely existence of a unit-tested helper. Live outputs remain WAIT/BLOCK.
 
+### Release mission batches — fixed-weight closure inventory
+
+Eighteen equally weighted whole-requirement groups: A1–A5, B1–B7 and C1–C6. Score one only when the **entire group** is complete and verified in the relevant dimension; all other states score zero. Thus PARTIAL is not treated as a fractional verified completion. This strict closure score is not a measurement of how much code has been written or a forecast of remaining effort. Batch B/C are carried forward from prior work; the present mission has not passed the required Batch A closure gate, so no new Batch B/C implementation is claimed.
+
+| Group | Status | Current code/test evidence and missing work |
+|---|---|---|
+| A1 Candle engine | PARTIAL | `ScreenCandleTracker`, `test_screen_candle_tracker.py`: claims only; no verified Android anchoring, closure, scale or device proof. |
+| A2 Indicators | PARTIAL | `indicators.py`, `test_indicators.py`, NORMAL replay: causal historical indicators only; no verified live integration. |
+| A3 Patterns | PARTIAL | `candle_intelligence.py`, `test_chart_pattern_shapes.py`: causal historical shapes; incomplete validated lifecycle. |
+| A4 Structure/zones | PARTIAL | `causal_price_context`, candle intelligence tests: prior pivot heuristics only; durable lifecycle and multi-timeframe absent. |
+| A5 Early prediction | PARTIAL | `early_research.py`, `EarlyResearchHistory`, `test_early_history.py`, HTTPS/UI: opt-in immutable offline-only hypotheses; no live prediction, durable expiry/invalidation or verified outcomes. |
+| B1 Account isolation | PARTIAL | research history and scoped HTTPS tests; unverified live identity and end-to-end isolation absent. |
+| B2 28 gates | PARTIAL | gate audit and synthetic tests; trusted producers and policy absent. |
+| B3 K3 | PARTIAL | diagnostic ticket tests only; genuine final acquisition absent. |
+| B4 Signal lifecycle | PARTIAL | WAIT lifecycle only; no directional publisher. |
+| B5 Signal checker | PARTIAL | hypothetical outcomes only; no verified signal or outcome issuer. |
+| B6 News/risk | PARTIAL | manual preview, `test_risk_controls.py`; no verified news or actual account loss tracking. |
+| B7 Statistics | PARTIAL | research walk-forward; no verified forward performance or calibrated probabilities. |
+| C1 Android workflow | PARTIAL | Android capture and WAIT bridge; no end-to-end source-confirmed analysis. |
+| C2 Dashboard/backend | PARTIAL | local TLS and research UI/HTTPS tests; no source-verified full workflow. |
+| C3 Storage | PARTIAL | SQLite history and non-overwriting snapshot CLI/tests; no full import/export and recovery workflow. |
+| C4 Security | PARTIAL | authentication/bounds and synthetic tests; independent review/device assessment absent. |
+| C5 Testing | PARTIAL | Python/Node and prior Android CI; no device/E2E, release build and full validation. |
+| C6 Publishing | PARTIAL | prior debug artifact and guides; no release signing, release build validation or publication authorization. |
+
+The binary complete-group closure count is **0/18 (0%)** for full implementation, integration and comprehensive automated verification; all 18 groups have partial code and tests. The denominator is intentionally coarse and does not mean no features exist. Physical-device verification, source/Quotex compatibility, forward performance and independent security review are **EXTERNAL_BLOCKED/NOT VERIFIED** rather than numerical estimates. Overall release status: **NOT_READY**.
+
 | Requirement | Status | Current code | Existing tests | Missing integration / evidence |
 |---|---|---|---|---|
 | A Anchored Android tracker | PARTIAL | `ScreenCaptureService.kt`, `ScreenPriceEstimate.kt`, `candle_intelligence.ScreenCandleTracker` | `test_screen_candle_tracker.py`, Kotlin capture policies | No verified chart/scale identity or anchored Android continuity/closure; device required. |
 | B Demo/Real isolation | PARTIAL | `detection_history.ResearchOutcomeHistory`, personal replay, `local_bridge.py`, `history.js` | `test_research_outcome_history.py`, HTTPS and UI tests | Outcome HTTP and database reads default to UNKNOWN and reject unscoped all-account reads; conflicting labelled CSV rejects before calculation; live Android and legacy observation/WAIT records UNKNOWN; selection is not authentication. |
 | C 28 trusted gates | PARTIAL | `critical_gates.py`, `gate_evaluation.py`, `evidence_provenance.py`, [per-gate audit](gate-evidence-audit.md) | `test_gate_evaluation.py`, `test_evidence_provenance.py` | Rules exist; trustworthy evidence issuers/policies and live publisher absent. |
 | D K3 | PARTIAL | `local_bridge.py` rescan, `DiagnosticRescan.kt` | `test_screen_bridge.py`, Kotlin rescan tests | Ticket is diagnostic only; no independently fresh, source-authenticated atomic candidate acquisition. |
-| E Early predictions | PARTIAL | `early_research.py`, personal CSV replay | `test_early_research.py`, HTTPS and frontend tests | Offline hypothetical only; no persistent/live lifecycle, validated probability or forward outcomes. |
+| E Early predictions | PARTIAL | `early_research.py`, `EarlyResearchHistory`, personal CSV replay | `test_early_research.py`, `test_early_history.py`, HTTPS and frontend tests | Optional immutable offline snapshots; no persistent expiry/invalidation or live lifecycle, validated probability or forward outcomes. |
 | F Signal checker | PARTIAL | `decision_lifecycle.py`, `detection_history.py` | `test_decision_lifecycle.py`, history tests | WAIT and hypothetical aggregates only; no confirmed signal or verified outcome producer. |
-| G Patterns/zones | PARTIAL | `candle_intelligence.py` | `test_candle_intelligence.py`, `test_dual_market_research.py` | Causal shapes and prior-pivot zones only; requested durable pattern/zone lifecycle and multi-timeframe absent. |
+| G Patterns/zones | PARTIAL | `candle_intelligence.py`, `frontend/candle-replay.js` | `test_chart_pattern_shapes.py`, HTTPS/Node, `test_candle_intelligence.py`, `test_dual_market_research.py` | Causal pivot and flag/pennant shapes plus prior-pivot zones only; durable pattern/zone lifecycle and multi-timeframe absent. |
 | H News/volatility/risk | PARTIAL | `risk_controls.py`, `indicators.py`, dashboard | `test_risk_controls.py`, `test-risk-preview.js` | Manual data and preview only; no verified complete calendar, real loss history or session enforcement. |
 | I Statistics/validation | PARTIAL | `dual_market_research.py`, `early_research.py`, `detection_history.py` | `test_dual_market_research.py`, `test_early_research.py` | Hypothetical walk-forward only; no verified account performance/calibration/forward sample. |
 | J Backup/restore | PARTIAL | `history_backup.py` CLI, existing SQLite histories | `test_history_backup.py`: CLI, WAL, integrity, account partition, collision, interrupted publication and refusal of incompatible versions | Binary snapshots only into new private filenames; no in-place merge, account-specific export, encryption or multi-database atomicity. |

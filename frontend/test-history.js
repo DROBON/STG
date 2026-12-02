@@ -64,5 +64,20 @@ const vm = require('node:vm');
   assert.equal(outList.children.length, 0); assert.match(outStatus.textContent, /No records/);
   doc2.hidden = true; listeners2.visibilitychange.forEach(fn => fn());
   assert.equal(outList.children.length, 0); assert.match(outStatus.textContent, /hidden/);
-  console.log('History controlled tests passed: disabled, records, safe text, background, offline, outcome filters and forged classification.');
+  const earlyStatus = {textContent:''};
+  const earlyList = {children:[], replaceChildren(){this.children=[];}, append(x){this.children.push(x);}};
+  const earlyChange = {};
+  const earlyAccount = {value:'DEMO', addEventListener:(name, cb) => { earlyChange[name] = cb; }};
+  const doc3 = {hidden:false, getElementById:id => ({'history-status':status, 'history-list':list, 'early-status':earlyStatus,
+    'early-list':earlyList, 'early-account':earlyAccount})[id] || null, createElement:()=>({textContent:''}), addEventListener:()=>{}};
+  const item = {account_context_claim:'DEMO', market_type_claim:'NORMAL', classification:'HYPOTHETICAL_UNVERIFIED_IMPORT',
+    state:'EXPERIMENTAL_RESEARCH_ONLY', decision:'BLOCK', probability:null, category:'Early Bullish',
+    prediction_at:'2026-01-01T00:00:00Z', asset_claim:'EUR/USD', period_seconds:60, horizon_seconds:300};
+  const ctx3 = {document:doc3, AbortController, Date, Number, setTimeout:()=>1, clearTimeout:()=>{}, setInterval:()=>{},
+    fetch:async url => url.startsWith('/api/dashboard/early-history') ? {ok:true,json:async()=>({enabled:true,hypotheses:[item, {...item, market_type_claim:'OTC'}]})}
+      : {ok:true,json:async()=>({enabled:false,observations:[]})}};
+  vm.runInNewContext(fs.readFileSync(__dirname + '/history.js', 'utf8'), ctx3);
+  await tick(); assert.equal(earlyList.children.length, 1); assert.match(earlyList.children[0].textContent, /NOT a live signal/);
+  earlyAccount.value='REAL'; earlyChange.change(); await tick(); assert.equal(earlyList.children.length, 0);
+  console.log('History controlled tests passed: disabled, records, safe text, background, offline, outcome filters, offline hypothesis and forged classification.');
 })().catch(err => { console.error(err); process.exitCode = 1; });

@@ -512,6 +512,71 @@ def causal_price_context(history, prior_swings):
     return result
 
 
+def chart_pattern_shapes(history, prior_swings):
+    """Past-only geometric hypotheses, never confirmation or a trade signal.
+
+    Pivots must already have been confirmed before the current bar. Fixed
+    tolerance/window thresholds are descriptive, not tuned or calibrated.
+    The history is the current contiguous sequence, reset on gaps/invalid bars.
+    """
+    result = []
+    if len(history) < 2:
+        return result
+    ranges = [x['h'] - x['l'] for x in history[-21:-1]]
+    tolerance = statistics.median(ranges) * Decimal('.25') if ranges else Decimal(0)
+    prior_index = {x['t'].isoformat(): i for i, x in enumerate(history[-61:-1])}
+    pivots = [s for s in prior_swings if s['pivot_at'] in prior_index and s['confirmed_at'] in prior_index and
+              prior_index[s['confirmed_at']] - prior_index[s['pivot_at']] >= 2][-5:]
+
+    def add(name, selected, neckline=None):
+        item = {'name': name, 'confirmation': 'UNCONFIRMED', 'directional_signal': False,
+                'classification': 'UNVERIFIED_HISTORICAL_SHAPE',
+                'rule': 'heuristic only; context and independent confirmation required'}
+        if selected:
+            item['pivot_times'] = [s['pivot_at'] for s in selected]
+            item['pivot_confirmed_at'] = [s['confirmed_at'] for s in selected]
+            item['neckline_claim'] = str(neckline)
+        result.append(item)
+
+    # Do not construct a pattern from two pivot types on the same candle.
+    if tolerance > 0 and len(pivots) >= 3:
+        p = pivots[-3:]
+        kinds = [s['kind'] for s in p]
+        vals = [Decimal(s['price']) for s in p]
+        distinct = len({s['pivot_at'] for s in p}) == 3
+        near = abs(vals[0] - vals[2]) <= tolerance
+        if distinct and near and kinds == ['SWING_HIGH','SWING_LOW','SWING_HIGH'] and vals[1] < min(vals[0], vals[2]) - tolerance:
+            add('DOUBLE_TOP_SHAPE', p, vals[1])
+        if distinct and near and kinds == ['SWING_LOW','SWING_HIGH','SWING_LOW'] and vals[1] > max(vals[0], vals[2]) + tolerance:
+            add('DOUBLE_BOTTOM_SHAPE', p, vals[1])
+    if tolerance > 0 and len(pivots) == 5 and len({s['pivot_at'] for s in pivots}) == 5:
+        kinds = [s['kind'] for s in pivots]
+        a, b, c, d, e = [Decimal(s['price']) for s in pivots]
+        if (kinds == ['SWING_HIGH','SWING_LOW','SWING_HIGH','SWING_LOW','SWING_HIGH'] and
+                abs(a-e) <= tolerance and c > max(a,e) + tolerance and max(b,d) < min(a,e)):
+            add('HEAD_AND_SHOULDERS_TOP_SHAPE', pivots, (b+d)/2)
+        if (kinds == ['SWING_LOW','SWING_HIGH','SWING_LOW','SWING_HIGH','SWING_LOW'] and
+                abs(a-e) <= tolerance and c < min(a,e) - tolerance and min(b,d) > max(a,e)):
+            add('INVERSE_HEAD_AND_SHOULDERS_SHAPE', pivots, (b+d)/2)
+    # Four-bar directional pole followed by five bars of smaller consolidation.
+    # The current closed import bar belongs to consolidation, not a forecast.
+    if len(history) >= 9:
+        pole, consolidation = history[-9:-5], history[-5:]
+        displacement = pole[-1]['c'] - pole[0]['o']
+        baseline = statistics.median(x['h'] - x['l'] for x in pole)
+        width = max(x['h'] for x in consolidation) - min(x['l'] for x in consolidation)
+        if baseline > 0 and abs(displacement) >= baseline * 2 and 0 < width <= abs(displacement):
+            highs, lows = [x['h'] for x in consolidation], [x['l'] for x in consolidation]
+            contraction = highs[-1] < highs[0] and lows[-1] > lows[0]
+            counter = ((displacement > 0 and highs[-1] < highs[0] and lows[-1] < lows[0]) or
+                       (displacement < 0 and highs[-1] > highs[0] and lows[-1] > lows[0]))
+            if contraction:
+                add('PENNANT_CONSOLIDATION_SHAPE', None)
+            elif counter:
+                add('FLAG_CONSOLIDATION_SHAPE', None)
+    return result
+
+
 def analyze_csv(csv_text, asset, market_type, period, as_of=None, *, account_context=None):
     with localcontext() as context:
         context.prec = 60
@@ -605,6 +670,7 @@ def _analyze_csv(csv_text, asset, market_type, period, as_of=None, *, allow_otc_
                             'pattern_followup': followup, 'sequence': sequence(history), 'confirmed_swings': swings[-6:],
                             'context': structure_context(history, swings),
                             'causal_context': causal_price_context(history, prior_swings),
+                            'chart_pattern_shapes': chart_pattern_shapes(history, prior_swings),
                             'critical_gate_inventory': historical_gates(sequence_compromised=sequence_compromised),
                             'gates': [{'id':'MARKET_IDENTITY', 'status':'UNKNOWN', 'critical':True},
                                       {'id':'SOURCE_AND_COMPATIBILITY', 'status':'UNKNOWN', 'critical':True},

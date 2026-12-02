@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from backend.detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory
+from backend.detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory, EarlyResearchHistory
 from backend.history_backup import snapshot
 from backend.tests.test_dual_market_research import dataset, run
 
@@ -35,6 +35,19 @@ class HistoryBackupTests(unittest.TestCase):
         self.assertEqual(result.recent(account_context='UNKNOWN'), [])
         self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
         self.assertEqual(restored.stat().st_mode & 0o777, 0o600)
+
+    def test_early_hypothesis_backup_restore_preserves_partition(self):
+        from backend.tests.test_early_history import report
+        source, backup, restored = (self.root / n for n in ('early.db','early-copy.db','early-restored.db'))
+        h = EarlyResearchHistory(source)
+        h.record_research(report(account='DEMO'), time.time())
+        h.record_research(report(account='REAL'), time.time())
+        snapshot('early', source, backup); snapshot('early', backup, restored)
+        restored_history = EarlyResearchHistory(restored)
+        for account in ('DEMO','REAL'):
+            records = restored_history.recent(account)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]['account_context_claim'], account)
 
     def test_wrong_kind_corrupt_private_permissions_and_existing_destination(self):
         source, dest = self.root / 'source', self.root / 'destination'

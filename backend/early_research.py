@@ -79,7 +79,9 @@ def historical_hypotheses(cycles, *, asset, account_context, period, input_diges
                   'state':'EXPERIMENTAL_RESEARCH_ONLY', 'decision':'BLOCK', 'probability':None,
                   'calibration_status':'INSUFFICIENT_VALIDATION', 'model_version':MODEL,
                   'evidence':{'trend':'EMA_9_20_50_ORDER', 'momentum':'RSI_14', 'formation':'FOUR_OF_FIVE_AND_CURRENT_BODY',
-                              'volatility':'NO_ABNORMAL_RANGE_FLAG', 'conflict':'NO_OPPOSING_PATTERN_CROSS'},
+                              'volatility':'NO_ABNORMAL_RANGE_FLAG', 'conflict':'NO_OPPOSING_PATTERN_CROSS',
+                              'input_prefix_sha256':prefix.hexdigest(), 'reference_close_claim':m['close'],
+                              'reference_source':'USER_CSV_UNVERIFIED'},
                   'invalidation':'Trend, momentum or formation no longer agrees; never a confirmed setup.',
                   'outcome':{'classification':'HYPOTHETICAL_ONLY', 'result':'UNKNOWN', 'reason':'FUTURE_CANDLE_UNAVAILABLE'}}
         # This outcome is descriptive offline replay only. Never call it WIN/LOSS.

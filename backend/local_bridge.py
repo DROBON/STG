@@ -376,7 +376,7 @@ class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, address, token, state=None, outcome_history=None):
+    def __init__(self, address, token, state=None, outcome_history=None, early_history=None):
         if address[0] != '127.0.0.1':
             raise ValueError('loopback only')
         super().__init__(address, Handler)
@@ -384,6 +384,7 @@ class LocalServer(ThreadingHTTPServer):
         self.client_slots = threading.BoundedSemaphore(MAX_CLIENTS)
         self.state = state or State()
         self.outcome_history = outcome_history
+        self.early_history = early_history
         self.session_lock = threading.Lock()
         self.sessions = {}
         self.login_attempts = []
@@ -525,11 +526,13 @@ class Handler(BaseHTTPRequestHandler):
             self.static_file(name, 'text/html; charset=utf-8'); return
         if path in ('/dashboard.css', '/dashboard.js', '/history.js', '/candle-replay.js', '/risk-preview.js'):
             self.static_file(path[1:], 'text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8'); return
-        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/wait-history', '/api/dashboard/outcomes'):
+        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/wait-history', '/api/dashboard/outcomes', '/api/dashboard/early-history'):
             if self.headers.get('Origin') is not None and not self.valid_origin():
                 self.reply(403, {'error': 'invalid origin'}); return
             if not self.server.session_valid(self.current_session()):
                 self.reply(401, {'error': 'session required'}); return
+            if path.endswith('/early-history'):
+                self.early_history_response(); return
             if path.endswith('/outcomes'):
                 self.outcome_history_response(); return
             if path.endswith('/wait-history'):
@@ -538,6 +541,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.history_response(); return
             self.reply(200, {'status': self.server.state.status()}); return
         if not self.authorized(): return
+        if path == '/api/early-history':
+            self.early_history_response(); return
         if path == '/api/outcomes':
             self.outcome_history_response(); return
         if path == '/api/history':
@@ -592,6 +597,20 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {'error': 'outcome history unavailable'}); return
         self.reply(200, {'enabled': history is not None, 'outcomes': rows})
 
+    def early_history_response(self):
+        try:
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+            if set(query) != {'account_context'} or len(query['account_context']) != 1 or query['account_context'][0] not in ('DEMO','REAL'):
+                raise ValueError('explicit account required')
+        except ValueError:
+            self.reply(400, {'error':'invalid early history filter'}); return
+        history = self.server.early_history
+        try:
+            rows = history.recent(query['account_context'][0]) if history is not None else []
+        except (sqlite3.Error, OSError, ValueError):
+            self.reply(503, {'error':'early history unavailable'}); return
+        self.reply(200, {'enabled':history is not None, 'hypotheses':rows})
+
     def candle_replay(self, dual_market=False):
         # Imported offline data never modifies live state, history or signals.
         if not self.valid_origin() or not self.server.session_valid(self.current_session()):
@@ -624,6 +643,16 @@ class Handler(BaseHTTPRequestHandler):
         result['account_context'] = request['account_context']
         result['account_verification'] = 'USER_CLAIM_UNVERIFIED'
         if dual_market:
+            early_history = self.server.early_history
+            result['early_history_status'] = 'DISABLED'
+            if early_history is not None:
+                try:
+                    counts = early_history.record_research(result, time.time())
+                    result['early_history_status'] = ('RECORDED_HYPOTHESES' if counts['inserted'] else
+                                                      'ALREADY_RECORDED' if counts['existing'] else 'NO_HYPOTHESES')
+                    result['early_history_counts'] = counts
+                except (sqlite3.Error, OSError, ValueError, TypeError):
+                    result['early_history_status'] = 'ERROR'
             history = self.server.outcome_history
             result['outcome_history_status'] = 'DISABLED'
             if history is not None:
@@ -722,6 +751,7 @@ def main():
     parser.add_argument('--record-detections', action='store_true', help='opt in to private unverified detection history')
     parser.add_argument('--record-wait-decisions', action='store_true', help='opt in to separate private WAIT-decision transition history (no prices or outcomes)')
     parser.add_argument('--record-research-outcomes', action='store_true', help='opt in to private hypothetical research summaries (CSV SHA-256 and aggregate counts; never broker outcomes)')
+    parser.add_argument('--record-early-research', action='store_true', help='opt in to private offline hypotheses (includes claimed reference price; not live signals)')
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error('port must be 1024..65535')
@@ -758,7 +788,17 @@ def main():
             outcome_history = ResearchOutcomeHistory(args.config_dir / 'research-outcomes.sqlite3')
         except (ValueError, OSError, sqlite3.Error) as exc:
             raise SystemExit('Cannot initialize private research outcome history; check permissions and database.') from exc
-    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history), outcome_history)
+    early_history = None
+    if args.record_early_research:
+        try:
+            if __package__:
+                from .detection_history import EarlyResearchHistory
+            else:
+                from detection_history import EarlyResearchHistory
+            early_history = EarlyResearchHistory(args.config_dir / 'early-research.sqlite3')
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise SystemExit('Cannot initialize private early research history; check permissions and database.') from exc
+    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history), outcome_history, early_history)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(str(args.config_dir / 'cert.pem'), str(args.config_dir / 'key.pem'))

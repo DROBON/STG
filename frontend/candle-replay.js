@@ -52,6 +52,9 @@
         const line = document.createElement('li');
         const meta = cycle.microstructure;
         const names = Array.isArray(cycle.patterns) ? cycle.patterns.map(p => `${String(p.name).slice(0, 60)} (${String(p.rule).slice(0, 160)})`).join(', ') : '';
+        const chartShapes = Array.isArray(cycle.chart_pattern_shapes) ? cycle.chart_pattern_shapes
+          .filter(p => p && p.classification === 'UNVERIFIED_HISTORICAL_SHAPE' && p.confirmation === 'UNCONFIRMED' && p.directional_signal === false)
+          .map(p => String(p.name).slice(0, 60)).join(', ') : '';
         const gates = Array.isArray(cycle.dual_critical_gates) ? cycle.dual_critical_gates.map(g => `${String(g.id).slice(0, 40)}: ${String(g.status).slice(0, 15)}`).join(', ') : '';
         const context = cycle.context;
         const causal = cycle.causal_context;
@@ -66,7 +69,8 @@
           (cycle.market_research ? ` · prior sample ${Number(cycle.market_research.prior_contiguous_candles) || 0} · NOT CALIBRATED` : '') +
           (technical && technical.status === 'HISTORICAL_UNVERIFIED' && technical.signal === 'BLOCK' ?
             ` · EMA 9/20/50/200 ${fmt(technical.ema_9)}/${fmt(technical.ema_20)}/${fmt(technical.ema_50)}/${fmt(technical.ema_200)} · RSI ${fmt(technical.rsi_14)} · ATR ${fmt(technical.atr_14_wilder)} · ADX ${fmt(technical.adx_14_wilder)}` : '') +
-          (names ? ` · unconfirmed: ${names}` : '') + (gates ? ` · research gates: ${gates}` : '');
+          (names ? ` · unconfirmed: ${names}` : '') + (chartShapes ? ` · unconfirmed chart shapes: ${chartShapes}` : '') +
+          (gates ? ` · research gates: ${gates}` : '');
         list.append(line);
       }
       const early = data.early_research;
@@ -100,7 +104,10 @@
         ERROR: 'Research outcome history could not be saved.'
       };
       const historyMessage = historyMessages[data.outcome_history_status] || 'Research outcome history status unavailable.';
-      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${account} (user claim) · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. ${historyMessage} Not live, not trading advice.`;
+      const earlyMessages = {DISABLED:'Offline hypothesis recording is off.', RECORDED_HYPOTHESES:'Offline hypotheses saved.',
+        ALREADY_RECORDED:'Offline hypotheses already recorded.', NO_HYPOTHESES:'No offline hypotheses to save.', ERROR:'Offline hypotheses could not be saved.'};
+      const earlyMessage = earlyMessages[data.early_history_status] || 'Offline hypothesis history status unavailable.';
+      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${account} (user claim) · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. ${historyMessage} ${earlyMessage} Not live, not trading advice.`;
     } catch (_) {
       if (!document.hidden && version === requestVersion) clear('Import failed or unavailable. Verify CSV, market claim, size, pair and timeframe.');
     } finally {

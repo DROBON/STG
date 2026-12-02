@@ -15,12 +15,12 @@ import tempfile
 import time
 
 if __package__:
-    from .detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory
+    from .detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory, EarlyResearchHistory
 else:
-    from detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory
+    from detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory, EarlyResearchHistory
 
 KINDS = {'detections': (DetectionHistory, 1), 'wait': (WaitDecisionHistory, 1),
-         'research': (ResearchOutcomeHistory, 2)}
+         'research': (ResearchOutcomeHistory, 2), 'early': (EarlyResearchHistory, 1)}
 MAX_BYTES = 64 * 1024 * 1024
 
 

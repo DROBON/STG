@@ -303,3 +303,131 @@ class ResearchOutcomeHistory:
                            'source_identity':'USER_CSV_UNVERIFIED', 'verification':'NOT_AUTHENTICATED',
                            'integrity':'LOCAL_CHECKSUM_NOT_AUTHENTICATION', 'method':'candle-walk-forward-v1', 'broker_outcome':False})
         return result
+
+
+class EarlyResearchHistory:
+    """Opt-in immutable offline hypotheses, never live signals or outcomes.
+
+    Each account claim is a separate read partition. Snapshot payload excludes
+    future-derived hypothetical outcomes; recording cannot alter live WAIT.
+    """
+    def __init__(self, path):
+        self.path = _private_file(path)
+        self.lock = threading.Lock()
+        with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version == 0:
+                if db.execute("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall():
+                    raise ValueError('unrecognized early history database')
+                db.execute('CREATE TABLE early_hypotheses (id TEXT PRIMARY KEY NOT NULL, account TEXT NOT NULL, '
+                           'recorded_at REAL NOT NULL, payload TEXT NOT NULL, checksum TEXT NOT NULL)')
+                db.execute('PRAGMA user_version = 1')
+            elif version != 1:
+                raise ValueError('unsupported early history version')
+            objects = db.execute("SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+            cols = db.execute('PRAGMA table_info(early_hypotheses)').fetchall()
+            expected = [('id','TEXT',1,1), ('account','TEXT',1,0), ('recorded_at','REAL',1,0),
+                        ('payload','TEXT',1,0), ('checksum','TEXT',1,0)]
+            if objects != [('table','early_hypotheses')] or [(r[1],r[2],r[3],r[5]) for r in cols] != expected:
+                raise ValueError('unexpected early history schema')
+
+    @staticmethod
+    def _validated(record, account):
+        import datetime as dt
+        import hashlib
+        import json
+        from decimal import Decimal, InvalidOperation
+        if __package__:
+            from .candle_intelligence import PERSONAL_FOREX_CANDIDATES, PERSONAL_PERIODS
+            from .early_research import MODEL, HORIZONS
+        else:
+            from candle_intelligence import PERSONAL_FOREX_CANDIDATES, PERSONAL_PERIODS
+            from early_research import MODEL, HORIZONS
+        if not isinstance(record, dict): raise ValueError('invalid early record')
+        data = {k:v for k,v in record.items() if k != 'outcome'}
+        keys = {'prediction_id','account_context_claim','market_type_claim','asset_claim','period_seconds','prediction_at',
+                'expiry','horizon_seconds','category','direction_hypothesis','classification','state','decision',
+                'probability','calibration_status','model_version','evidence','invalidation'}
+        evidence = data.get('evidence')
+        evkeys = {'trend','momentum','formation','volatility','conflict','input_prefix_sha256','reference_close_claim','reference_source'}
+        if (set(data) != keys or account not in ('DEMO','REAL') or data['account_context_claim'] != account or
+            data['market_type_claim'] != 'NORMAL' or data['asset_claim'] not in PERSONAL_FOREX_CANDIDATES or
+            type(data['period_seconds']) is not int or data['period_seconds'] not in PERSONAL_PERIODS or
+            type(data['horizon_seconds']) is not int or data['horizon_seconds'] not in HORIZONS or
+            data['horizon_seconds'] < data['period_seconds'] or data['horizon_seconds'] % data['period_seconds'] or
+            data['category'] not in ('Early Bullish','Early Bearish') or
+            data['direction_hypothesis'] != ('UP' if data['category'] == 'Early Bullish' else 'DOWN') or
+            data['classification'] != 'HYPOTHETICAL_UNVERIFIED_IMPORT' or data['state'] != 'EXPERIMENTAL_RESEARCH_ONLY' or
+            data['decision'] != 'BLOCK' or data['probability'] is not None or data['calibration_status'] != 'INSUFFICIENT_VALIDATION' or
+            data['model_version'] != MODEL or not isinstance(data['invalidation'], str) or len(data['invalidation']) > 200 or
+            not isinstance(evidence, dict) or set(evidence) != evkeys or
+            evidence['trend'] != 'EMA_9_20_50_ORDER' or evidence['momentum'] != 'RSI_14' or
+            evidence['formation'] != 'FOUR_OF_FIVE_AND_CURRENT_BODY' or evidence['volatility'] != 'NO_ABNORMAL_RANGE_FLAG' or
+            evidence['conflict'] != 'NO_OPPOSING_PATTERN_CROSS' or evidence['reference_source'] != 'USER_CSV_UNVERIFIED' or
+            not isinstance(evidence['input_prefix_sha256'], str) or re.fullmatch(r'[0-9a-f]{64}', evidence['input_prefix_sha256']) is None or
+            not isinstance(evidence['reference_close_claim'], str) or len(evidence['reference_close_claim']) > 80):
+            raise ValueError('invalid early context or evidence')
+        try:
+            price = Decimal(evidence['reference_close_claim'])
+            start, expiry = (dt.datetime.fromisoformat(data[k]) for k in ('prediction_at','expiry'))
+            if (not price.is_finite() or price <= 0 or start.tzinfo is None or expiry.tzinfo is None or
+                    start.utcoffset() != dt.timedelta(0) or expiry.utcoffset() != dt.timedelta(0) or
+                    (expiry - start).total_seconds() != data['horizon_seconds']):
+                raise ValueError('invalid early time or price')
+        except (ValueError, TypeError, OverflowError, InvalidOperation) as exc:
+            raise ValueError('invalid early time or price') from exc
+        identity = f"{MODEL}|{account}|{data['asset_claim']}|{data['period_seconds']}|{data['horizon_seconds']}|{evidence['input_prefix_sha256']}|{data['prediction_at']}|{data['direction_hypothesis']}"
+        if data['prediction_id'] != hashlib.sha256(identity.encode('ascii')).hexdigest():
+            raise ValueError('invalid early identity')
+        return json.dumps(data, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False)
+
+    def record_research(self, report, now):
+        import hashlib
+        if (not isinstance(report, dict) or type(now) not in (int,float) or not math.isfinite(now) or now < 0 or
+                report.get('source_status') != 'UNVERIFIED_IMPORT' or report.get('signal') != 'BLOCK' or
+                report.get('market_type_claim') != 'NORMAL' or report.get('engine_id') != 'REAL_RESEARCH' or
+                report.get('account_context') not in ('DEMO','REAL')):
+            raise ValueError('invalid early report')
+        account = report['account_context']; early = report.get('early_research')
+        if not isinstance(early, dict) or early.get('status') not in ('EXPERIMENTAL_UNVERIFIED','DISABLED_TIMEFRAME_MAPPING') or not isinstance(early.get('records'), list) or len(early['records']) > 500:
+            raise ValueError('invalid early report')
+        rows = []
+        for record in early['records']:
+            payload = self._validated(record, account)
+            if (record['asset_claim'] != report.get('asset_claim') or record['period_seconds'] != report.get('timeframe_seconds')):
+                raise ValueError('early report context mismatch')
+            rows.append((record['prediction_id'], account, float(now), payload, hashlib.sha256(payload.encode('ascii')).hexdigest()))
+        inserted = 0
+        with self.lock, closing(sqlite3.connect(self.path, timeout=2)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            for row in rows:
+                previous = db.execute('SELECT account,payload,checksum FROM early_hypotheses WHERE id=?', (row[0],)).fetchone()
+                if previous is not None:
+                    if previous != (row[1],row[3],row[4]): raise ValueError('conflicting immutable early hypothesis')
+                else:
+                    db.execute('INSERT INTO early_hypotheses VALUES (?,?,?,?,?)', row); inserted += 1
+            db.execute('DELETE FROM early_hypotheses WHERE recorded_at < ?', (now - MAX_AGE,))
+            db.execute('DELETE FROM early_hypotheses WHERE id NOT IN (SELECT id FROM early_hypotheses ORDER BY recorded_at DESC, id DESC LIMIT ?)', (MAX_RECORDS,))
+        return {'inserted':inserted, 'existing':len(rows)-inserted}
+
+    def recent(self, account, limit=30):
+        import hashlib
+        import json
+        if account not in ('DEMO','REAL') or type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError('explicit valid account required')
+        now = time.time()
+        with self.lock, closing(sqlite3.connect(self.path, timeout=2)) as db:
+            rows = db.execute('SELECT id,payload,checksum FROM early_hypotheses WHERE account=? AND recorded_at>=? AND recorded_at<=? ORDER BY recorded_at DESC,id DESC LIMIT ?',
+                              (account, now-MAX_AGE, now, limit)).fetchall()
+        result = []
+        for ident, payload, checksum in rows:
+            try:
+                if not isinstance(payload, str) or len(payload) > 8192 or hashlib.sha256(payload.encode('ascii')).hexdigest() != checksum:
+                    raise ValueError('corrupt early history')
+                record = json.loads(payload)
+                if self._validated(record, account) != payload or record['prediction_id'] != ident:
+                    raise ValueError('corrupt early history')
+            except (TypeError, UnicodeError, json.JSONDecodeError) as exc:
+                raise ValueError('corrupt early history') from exc
+            result.append(record)
+        return result
