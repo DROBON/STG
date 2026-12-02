@@ -24,8 +24,10 @@ from urllib.parse import parse_qs, urlsplit
 
 if __package__:
     from .evidence_provenance import LiveEvidenceLedger
+    from .decision_lifecycle import WaitDecisionLifecycle
 else:
     from evidence_provenance import LiveEvidenceLedger
+    from decision_lifecycle import WaitDecisionLifecycle
 
 PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
 MAX_BODY = 2048
@@ -39,13 +41,14 @@ FRONTEND = Path(__file__).resolve().parent.parent / 'frontend'
 
 
 class State:
-    def __init__(self, history=None):
+    def __init__(self, history=None, decision_history=None):
         self.lock = threading.Lock()
         self.event = None
         self.last_timestamp = 0.0
         self.generation = 0
         self.observation_revision = 0  # Every accepted event invalidates earlier evidence, including same-market refreshes.
         self.evidence_ledger = LiveEvidenceLedger(TTL)
+        self.decisions = WaitDecisionLifecycle(TTL, decision_history)
         self._instance = secrets.token_hex(16)  # Old jobs cannot match a replacement State.
         self.history = history
         self.history_error = False
@@ -147,7 +150,12 @@ class State:
         # Called under State.lock: evaluate only ledger-issued client claims against current revision.
         # No client can choose evidence provenance, trust level or policy through this endpoint.
         gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision)
+        lifecycle = self.decisions.update(now=now, generation=self.generation, revision=self.observation_revision,
+                                          asset=asset, market_type=kind, claimed_at=event['timestamp'] if event else now,
+                                          provenance_status=gate_report['provenance_status'])
         return {'state': 'WAIT', 'signal': 'WAIT', 'reason': reason, 'gate_evaluation': gate_report,
+                'decision_lifecycle': lifecycle,
+                'decision_history_status': 'DISABLED' if self.decisions.history is None else ('ERROR' if self.decisions.history_error else 'ENABLED'),
                 'generation': self.generation, 'observation_revision': self.observation_revision,
                 'detection': {'asset': asset, 'market_type': kind,
                               'observed_at': dt.datetime.fromtimestamp(event['timestamp'], dt.timezone.utc).isoformat() if fresh and asset else None,
@@ -268,17 +276,21 @@ class Handler(BaseHTTPRequestHandler):
             self.static_file(name, 'text/html; charset=utf-8'); return
         if path in ('/dashboard.css', '/dashboard.js', '/history.js', '/candle-replay.js'):
             self.static_file(path[1:], 'text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8'); return
-        if path in ('/api/dashboard/status', '/api/dashboard/history'):
+        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/wait-history'):
             if self.headers.get('Origin') is not None and not self.valid_origin():
                 self.reply(403, {'error': 'invalid origin'}); return
             if not self.server.session_valid(self.current_session()):
                 self.reply(401, {'error': 'session required'}); return
+            if path.endswith('/wait-history'):
+                self.wait_history_response(); return
             if path.endswith('/history'):
                 self.history_response(); return
             self.reply(200, {'status': self.server.state.status()}); return
         if not self.authorized(): return
         if path == '/api/history':
             self.history_response(); return
+        if path == '/api/wait-history':
+            self.wait_history_response(); return
         if path != '/api/status':
             self.reply(404, {'error': 'not found'}); return
         self.reply(200, {'status': self.server.state.status()})
@@ -292,6 +304,16 @@ class Handler(BaseHTTPRequestHandler):
         except (sqlite3.Error, OSError):
             self.reply(503, {'error': 'history unavailable'}); return
         self.reply(200, {'enabled': True, 'observations': rows})
+
+    def wait_history_response(self):
+        history = self.server.state.decisions.history
+        if history is None:
+            self.reply(200, {'enabled': False, 'decisions': []}); return
+        try:
+            rows = history.recent()
+        except (sqlite3.Error, OSError):
+            self.reply(503, {'error': 'history unavailable'}); return
+        self.reply(200, {'enabled': True, 'decisions': rows})
 
     def candle_replay(self, dual_market=False):
         # Imported offline data never modifies live state, history or signals.
@@ -375,6 +397,7 @@ def main():
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--config-dir', type=Path, default=Path.home() / '.stg-phone')
     parser.add_argument('--record-detections', action='store_true', help='opt in to private unverified detection history')
+    parser.add_argument('--record-wait-decisions', action='store_true', help='opt in to separate private WAIT-decision transition history (no prices or outcomes)')
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error('port must be 1024..65535')
@@ -391,7 +414,17 @@ def main():
             history = DetectionHistory(args.config_dir / 'detection-history.sqlite3')
         except (ValueError, OSError, sqlite3.Error) as exc:
             raise SystemExit('Cannot initialize private detection history; check directory permissions and database.') from exc
-    server = LocalServer(('127.0.0.1', args.port), token, State(history))
+    decision_history = None
+    if args.record_wait_decisions:
+        try:
+            if __package__:
+                from .detection_history import WaitDecisionHistory
+            else:
+                from detection_history import WaitDecisionHistory
+            decision_history = WaitDecisionHistory(args.config_dir / 'wait-decisions.sqlite3')
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise SystemExit('Cannot initialize private WAIT-decision history; check permissions and database.') from exc
+    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history))
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(str(args.config_dir / 'cert.pem'), str(args.config_dir / 'key.pem'))

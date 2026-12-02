@@ -96,6 +96,9 @@ class ProvenanceTests(unittest.TestCase):
                                           p['generation'] != snapshot['generation'] or
                                           p['asset_claim'] != snapshot['detection']['asset']):
                         errors.append((snapshot, p))
+                lifecycle = snapshot['decision_lifecycle']
+                if lifecycle.get('revision') != snapshot['observation_revision'] or lifecycle.get('generation') != snapshot['generation']:
+                    errors.append(snapshot)
                 if snapshot['signal'] != 'WAIT': errors.append(snapshot)
         threads = [threading.Thread(target=writer), threading.Thread(target=reader)]
         for thread in threads: thread.start()

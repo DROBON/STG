@@ -348,6 +348,31 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(research['source_status'], 'UNVERIFIED_IMPORT')
         self.assertEqual(research['calibration_status'], 'NOT_CALIBRATED')
 
+    def test_opt_in_wait_history_is_separate_private_and_authenticated(self):
+        from backend.detection_history import WaitDecisionHistory
+        self.assertEqual(self.raw_call('GET', '/api/dashboard/wait-history')[0], 401)
+        self.assertEqual(self.call('GET', '/api/wait-history', token='bad')[0], 401)
+        previous = self.server.state
+        history = WaitDecisionHistory(self.config / 'wait-test.sqlite3')
+        self.server.state = State(decision_history=history)
+        try:
+            self.assertEqual(self.call('POST', '/api/detection/event', event('EUR/USD'))[0], 200)
+            self.assertEqual(self.call('POST', '/api/detection/event', event('GBP/USD'))[0], 200)
+            _, headers, _ = self.login()
+            cookie = headers['Set-Cookie'].split(';', 1)[0]
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/wait-history', headers={'Cookie':cookie, 'Origin':'https://evil.example'})[0], 403)
+            code, _, body = self.raw_call('GET', '/api/dashboard/wait-history', headers={'Cookie':cookie})
+            self.assertEqual(code, 200)
+            result = json.loads(body)
+            self.assertTrue(result['enabled'])
+            self.assertTrue(result['decisions'])
+            self.assertTrue(all(x['state'] in ('WAIT','EXPIRED','INVALIDATED') for x in result['decisions']))
+            self.assertNotIn(self.token.encode(), body)
+            self.assertNotIn(b'CALL', body); self.assertNotIn(b'outcome', body)
+            self.assertEqual(self.server.state.status()['signal'], 'WAIT')
+        finally:
+            self.server.state = previous
+
     def test_optional_history_requires_auth_and_contains_only_unverified_observations(self):
         from backend.detection_history import DetectionHistory
         history = DetectionHistory(self.config / 'detection-history.sqlite3')

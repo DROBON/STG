@@ -54,7 +54,10 @@
       const gateReport = status.gate_evaluation;
       const gateCount = gateReport && gateReport.decision === 'WAIT' && Array.isArray(gateReport.blocking_gates) && gateReport.blocking_gates.length <= 28
         ? gateReport.blocking_gates.length : null;
-      el('reason').textContent = reason + (gateCount === null ? '' : ` · ${gateCount} critical gates blocking (evidence check only)`);
+      const life = status.decision_lifecycle;
+      const lifeState = life && ['WAIT', 'EXPIRED', 'INVALIDATED'].includes(life.state) ? life.state : null;
+      el('reason').textContent = reason + (gateCount === null ? '' : ` · ${gateCount} critical gates blocking (evidence check only)`) +
+        (lifeState === null ? '' : ` · WAIT decision: ${lifeState}`);
       el('updated').textContent = new Date().toLocaleTimeString();
     } catch (_) {
       if (!document.hidden && generation === visibilityGeneration) clearStatus('Bridge unavailable. Previous market has been cleared.');
