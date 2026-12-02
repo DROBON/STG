@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const {execFileSync} = require('node:child_process');
 
 (async () => {
-  const ids = ['connection','bridge','scanner','screen-status','pair','market-type','detection','observed','market-note','feed','price','signal','reason','updated','gate-status','gate-list'];
+  const ids = ['connection','bridge','scanner','screen-status','screen-pipeline','pair','market-type','detection','observed','market-note','feed','price','signal','reason','updated','gate-status','gate-list'];
   const gateIds = ['TARGET_APP_CHART','PAIR_VERIFIED','TIMEFRAME_VERIFIED','MARKET_CLASSIFICATION','ENGINE_MATCH','SOURCE_QUALITY',
     'DATA_FRESHNESS','SCREEN_CURRENT','EXTRACTION_QUALITY','CANDLE_INTEGRITY','MISSING_DATA','SOURCE_SCREEN_CONFLICT',
     'PATTERN_EVIDENCE','PATTERN_CONFIRMATION','STRUCTURE','REGIME','SUPPORT_RESISTANCE_RISK','REJECTION_BREAKOUT',
@@ -43,10 +43,32 @@ const {execFileSync} = require('node:child_process');
     geometry_status:'PARTIAL', candidates:2, frame_id:12}});
   interval(); await tick();
   assert.equal(elements['screen-status'].textContent, 'PARTIAL · UNVERIFIED');
+  assert.match(elements['screen-pipeline'].textContent, /chart\/timeframe UNKNOWN.*closure UNKNOWN.*history BLOCKED/);
   assert.match(elements.reason.textContent, /28 critical gates blocking/);
   assert.match(elements['gate-list'].textContent, /TIMEFRAME_VERIFIED/);
   assert.match(elements['gate-list'].textContent, /FINAL_RESCAN/);
   assert.equal(elements['gate-list'].textContent.split('\n').length, 28);
+  assert.equal(elements.signal.textContent, 'WAIT');
+
+  // Render an actual lease-bound backend status, never a synthetic LIVE result.
+  const live = JSON.parse(execFileSync('python3', ['-c', `
+import datetime as d, json, time
+from backend.local_bridge import State
+s=State(); n=time.time()
+e={'timestamp':d.datetime.fromtimestamp(n,d.timezone.utc).isoformat(),'asset':'EUR/USD','market_type':'NORMAL','status':'DETECTED','source':'ACCESSIBILITY','confidence':0.0,'quotex_foreground':True}
+s.update(e,n); x=s.status(n); lease=s.start_screen({'instance':x['observation_instance'],'revision':x['observation_revision']},n)['lease']
+t=int((n+0.001)*1000); s.screen_frame({'lease':lease,'frame_id':1,'observed_at_ms':t,'geometry_status':'PARTIAL','candidates':2,'ocr_status':'OCR_ESTIMATE','timeframe_seconds':60,'chart_session':'12345678-1234-4abc-8def-123456789abc'},n+0.001)
+print(json.dumps(s.status(n+0.001)))`], {cwd:__dirname + '/..', encoding:'utf8'}));
+  next = response(live); interval(); await tick();
+  assert.match(elements['screen-pipeline'].textContent, /Frame 1.*claim unverified.*candle\/scale\/closure UNKNOWN.*history BLOCKED/);
+  assert.equal(elements.signal.textContent, 'WAIT');
+  next = response({...live, detection:{...live.detection, market_type:'OTC'}}); interval(); await tick();
+  assert.equal(elements['screen-status'].textContent, 'UNAVAILABLE');
+  assert.equal(elements['screen-pipeline'].textContent, 'No current observation · WAIT');
+  next = response({...live, screen_diagnostic:{...live.screen_diagnostic,
+    chart_context:{status:'VERIFIED', account:'REAL', decision:'CALL'}, candle_tracking:{closure:'VERIFIED_CLOSED'}}});
+  interval(); await tick();
+  assert.match(elements['screen-pipeline'].textContent, /chart\/timeframe UNKNOWN.*closure UNKNOWN/);
   assert.equal(elements.signal.textContent, 'WAIT');
 
   // Feed the real backend's synthetic no-observation status through the UI.

@@ -38,6 +38,7 @@
     el('bridge').textContent = 'OFFLINE';
     el('scanner').textContent = 'UNAVAILABLE';
     el('screen-status').textContent = 'UNAVAILABLE';
+    el('screen-pipeline').textContent = 'No current observation · WAIT';
     el('pair').textContent = 'Market unknown';
     el('market-type').textContent = 'UNKNOWN';
     el('detection').textContent = 'UNKNOWN';
@@ -78,11 +79,19 @@
       el('scanner').textContent = knownScanStates.includes(scan) ? scan.replace(/_/g, ' ') : 'UNAVAILABLE';
       const screen = status.screen_diagnostic;
       const screenStates = ['PARTIAL', 'MISSING', 'INVALID', 'BLANK_FRAME', 'UNCHANGED_UNVERIFIED'];
-      const validScreen = waitOnly && recognized && screen && screen.classification === 'CLIENT_CLAIM' && screen.decision === 'WAIT' &&
+      const validScreen = waitOnly && recognized && detection.market_type === 'NORMAL' && screen && screen.classification === 'CLIENT_CLAIM' && screen.decision === 'WAIT' &&
         screenStates.includes(screen.geometry_status) && Number.isSafeInteger(screen.frame_id) && screen.frame_id > 0 &&
         Number.isSafeInteger(screen.candidates) && screen.candidates >= 0 && screen.candidates <= 128 &&
         ((screen.geometry_status === 'PARTIAL') === (screen.candidates > 0));
       el('screen-status').textContent = validScreen ? `${screen.geometry_status.replace(/_/g, ' ')} · UNVERIFIED` : 'UNAVAILABLE';
+      // Status reads contain metadata only: never infer candle/scale/closure or
+      // show a prior single-frame result as current research. No server field
+      // can promote a claim to verified or produce a directional signal.
+      const chart = validScreen && screen.chart_context;
+      const scopedClaim = chart && chart.status === 'CLAIM_UNVERIFIED' && chart.decision === 'WAIT' && chart.account === 'UNKNOWN';
+      el('screen-pipeline').textContent = validScreen
+        ? `Frame ${screen.frame_id} · ${scopedClaim ? 'chart/timeframe claim unverified' : 'chart/timeframe UNKNOWN'} · candle/scale/closure UNKNOWN · live history BLOCKED`
+        : 'No current observation · WAIT';
       el('pair').textContent = recognized ? detection.asset : 'Market unknown';
       el('market-type').textContent = recognized ? detection.market_type : 'UNKNOWN';
       el('detection').textContent = recognized ? 'UNVERIFIED' : (detection.status === 'STALE' ? 'STALE' : 'UNKNOWN');
