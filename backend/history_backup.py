@@ -22,17 +22,20 @@ if __package__:
     from .pattern_history import PatternHistory
     from .zone_history import ZoneHistory
     from .research_datasets import ResearchDatasetHistory
+    from .live_evidence_store import VerifiedLiveStore
 else:
     from detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory, EarlyResearchHistory, ScreenDiagnosticHistory
     from multi_timeframe_history import MultiTimeframeHistory
     from pattern_history import PatternHistory
     from zone_history import ZoneHistory
     from research_datasets import ResearchDatasetHistory
+    from live_evidence_store import VerifiedLiveStore
 
 KINDS = {'detections': (DetectionHistory, 1), 'wait': (WaitDecisionHistory, 1),
          'research': (ResearchOutcomeHistory, 2), 'early': (EarlyResearchHistory, 2),
          'mtf': (MultiTimeframeHistory, 1), 'patterns': (PatternHistory, 1), 'zones': (ZoneHistory, 1),
-         'screen-diagnostics': (ScreenDiagnosticHistory, 1), 'candle-datasets': (ResearchDatasetHistory, 1)}
+         'screen-diagnostics': (ScreenDiagnosticHistory, 1), 'candle-datasets': (ResearchDatasetHistory, 1),
+         'live-evidence': (VerifiedLiveStore, 1)}
 MAX_BYTES = 64 * 1024 * 1024
 
 

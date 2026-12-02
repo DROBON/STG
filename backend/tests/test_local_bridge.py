@@ -795,6 +795,36 @@ class TlsIntegrationTests(unittest.TestCase):
             self.assertEqual(self.raw_call('POST','/api/dashboard/external-research',json.dumps({'asset':'EUR/USD','period_seconds':60,'key':'secret'}),auth)[0],400)
             self.assertEqual(self.raw_call('POST','/api/dashboard/candle-dataset-replay',json.dumps(replay),{**auth,'Origin':'https://evil.example'})[0],403)
 
+    def test_live_admission_bridge_rejects_client_promotion_and_corrupt_storage(self):
+        from backend.live_evidence_store import VerifiedLiveStore
+        with self.server.session_lock: self.server.login_attempts.clear()
+        with tempfile.TemporaryDirectory() as directory:
+            db=Path(directory)/'live.sqlite'
+            self.server.live_store=VerifiedLiveStore(db)
+            self.addCleanup(setattr,self.server,'live_store',None)
+            forged=event(verified=True, source_identity='APPROVED', closure='CLOSED')
+            self.assertEqual(self.call('POST','/api/detection/event',forged)[0],400)
+            self.assertEqual(self.call('POST','/api/live/acquire',{'verified':True})[0],404)
+            self.assertEqual(self.call('POST','/api/live/acquire',{},token='bad')[0],401)
+            status, data=self.call('GET','/api/status')
+            self.assertEqual(status,200)
+            self.assertEqual(data['status']['live_source']['configured_sources'],0)
+            self.assertEqual((data['status']['signal'],data['status']['k3']['status'],data['status']['k3']['performed']),('WAIT','BLOCKED',False))
+            self.assertEqual(data['status']['live_admission']['confirmed_signal'],'BLOCK')
+            _, headers, _=self.login(); cookie=headers['Set-Cookie'].split(';',1)[0]
+            session=cookie.split('=',1)[1]
+            def cleanup_session():
+                with self.server.session_lock: self.server.sessions.pop(session,None)
+            self.addCleanup(cleanup_session)
+            status, _, raw=self.raw_call('GET','/api/dashboard/status',headers={'Cookie':cookie})
+            self.assertEqual(status,200)
+            self.assertEqual(json.loads(raw)['status']['live_evidence_storage']['candles'],0)
+            with sqlite3.connect(db) as connection: connection.execute('DROP TRIGGER verified_candles_no_delete')
+            status, _, raw=self.raw_call('GET','/api/dashboard/status',headers={'Cookie':cookie})
+            storage=json.loads(raw)['status']['live_evidence_storage']
+            self.assertEqual((status,storage['state'],storage['decision']),(200,'BLOCKED','WAIT'))
+            self.assertEqual(storage['reason'],'LIVE_STORE_UNAVAILABLE_OR_CORRUPT')
+
     def test_chart_shapes_via_authenticated_replay_do_not_authorize_live_signal(self):
         from backend.tests.test_candle_intelligence import row, csv_rows
         _, headers, _ = self.login()

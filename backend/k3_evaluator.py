@@ -69,6 +69,13 @@ class K3Evaluator:
         return ticket
 
     def evaluate(self, ticket, candidate, envelope):
+        return self._evaluate(ticket, candidate, envelope, unavailable=False)
+
+    def evaluate_unavailable(self, ticket, candidate):
+        """Burn a ticket and recheck gates when no final acquisition exists."""
+        return self._evaluate(ticket, candidate, None, unavailable=True)
+
+    def _evaluate(self, ticket, candidate, envelope, *, unavailable):
         mono, wall = self._monotonic(), self._wall()
         if not all(type(x) in (int,float) and math.isfinite(x) for x in (mono,wall)): raise ValueError('invalid clock')
         # Always burn a recognized ticket on an attempted evaluation, even failure.
@@ -82,7 +89,9 @@ class K3Evaluator:
                     failures.append('NONCE_EXPIRED_OR_CLOCK_CHANGED')
                 if type(candidate) is not Candidate or candidate != original:
                     failures.append('CANDIDATE_SCOPE_OR_REVISION_MISMATCH')
-            if not isinstance(envelope,dict) or len(envelope) != 11 or set(envelope) != {'candidate_id','asset','market_type','account_context','period_seconds','candle_id','direction','revision','acquired_at','closure','evidence'}:
+            if unavailable:
+                pass  # No acquisition time, candle or envelope is invented.
+            elif not isinstance(envelope,dict) or len(envelope) != 11 or set(envelope) != {'candidate_id','asset','market_type','account_context','period_seconds','candle_id','direction','revision','acquired_at','closure','evidence'}:
                 failures.append('MALFORMED_ENVELOPE')
             elif issued:
                 original = issued[0]

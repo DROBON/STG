@@ -68,6 +68,13 @@ print(json.dumps(s.status(n+0.003)))`], {cwd:__dirname + '/..', encoding:'utf8'}
   assert.match(elements['screen-pipeline'].textContent, /indicators\/zones BLOCK: no validated closed series.*MTF BLOCK/);
   assert.match(elements['screen-pipeline'].textContent, /visual claim only; validated\/independent\/closed\/research-eligible candle BLOCK/);
   assert.match(elements['gate-status'].textContent, /K3 BLOCKED: no trusted fresh source or verified closed candle/);
+  assert.match(elements['gate-status'].textContent, /no approved live source/);
+  next = response({...live, live_evidence_storage:{state:'BLOCKED',decision:'WAIT',reason:'NO_APPROVED_VERIFIED_ISSUER',candles:0,corrections:0}});
+  interval(); await tick();
+  assert.match(elements['gate-status'].textContent, /live store prepared EMPTY, writes BLOCKED/);
+  next = response({...live, live_source:{state:'PASS',decision:'CALL',configured_sources:1},live_evidence_storage:{state:'PASS',decision:'CALL',candles:10}});
+  interval(); await tick();
+  assert.match(elements['gate-status'].textContent, /live source UNKNOWN.*live store disabled or unavailable/);
   assert.equal(elements.signal.textContent, 'WAIT');
   next = response({...live, k3:{status:'PASS', decision:'CALL', performed:true, reasons:[]}});
   interval(); await tick();

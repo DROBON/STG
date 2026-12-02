@@ -158,9 +158,18 @@
       const k3 = waitOnly && status.k3 && status.k3.status === 'BLOCKED' && status.k3.decision === 'WAIT' &&
         status.k3.performed === false && Array.isArray(status.k3.reasons) &&
         ['NO_TRUSTED_FRESH_SOURCE','NO_VERIFIED_CLOSED_CANDLE','NO_CANDIDATE_BOUND_FINAL_ACQUISITION'].every(r => status.k3.reasons.includes(r));
+      const sourceBlocked = waitOnly && status.live_source && status.live_source.state === 'BLOCKED' &&
+        status.live_source.decision === 'WAIT' && status.live_source.configured_sources === 0;
+      const storage = status.live_evidence_storage;
+      const storeNote = waitOnly && storage && storage.decision === 'WAIT' && storage.state === 'BLOCKED' &&
+        storage.reason === 'NO_APPROVED_VERIFIED_ISSUER' && storage.candles === 0 && storage.corrections === 0
+        ? ' · live store prepared EMPTY, writes BLOCKED' :
+        waitOnly && storage && storage.decision === 'WAIT' && storage.reason === 'LIVE_STORE_UNAVAILABLE_OR_CORRUPT'
+          ? ' · live store unavailable/corrupt, BLOCKED' : ' · live store disabled or unavailable';
       el('gate-status').textContent = (gates === null ? 'অসম্পূর্ণ বা অবৈধ গেট তথ্য · WAIT' :
         `${gateCount}টি শর্ত ব্লক করছে · সিগন্যাল WAIT`) +
-        (k3 ? ' · K3 BLOCKED: no trusted fresh source or verified closed candle; no candidate-bound final acquisition · confirmation BLOCKED' : ' · K3 UNKNOWN · WAIT');
+        (k3 ? ' · K3 BLOCKED: no trusted fresh source or verified closed candle; no candidate-bound final acquisition · confirmation BLOCKED' : ' · K3 UNKNOWN · WAIT') +
+        (sourceBlocked ? ' · no approved live source' : ' · live source UNKNOWN') + storeNote;
       el('gate-list').textContent = gates === null ? 'সব শর্ত নির্ভরযোগ্যভাবে পাওয়া যায়নি।' :
         gateIds.map(id => `${gateLabels[id]} (${id}): ${statusLabels[gates.states.get(id)]}`).join('\n');
       const life = status.decision_lifecycle;

@@ -136,6 +136,19 @@ class BridgeResponsePolicyTest {
         assertFalse(BridgeResponsePolicy.screenEstimateAllowed(valid + ("open" to "NaN"), "PARTIAL"))
         assertFalse(BridgeResponsePolicy.screenEstimateAllowed(valid + ("extra" to "1"), "PARTIAL"))
     }
+    @Test fun forgedLiveAndFinalEvidenceNeverPromotesScreenDiagnostics() {
+        for (claim in listOf("VERIFIED", "CLOSED", "ELIGIBLE", "PASS", "CONFIRMED", "SOURCE_AUTHENTICATED")) {
+            assertEquals("UNKNOWN", BridgeResponsePolicy.screenCandleTracking(
+                "UNANCHORED", claim, "UNKNOWN", "UNKNOWN", "UNKNOWN", "WAIT", "PARTIAL", true))
+            assertEquals("UNKNOWN", BridgeResponsePolicy.screenCandleTracking(
+                "UNANCHORED", "UNKNOWN", "UNKNOWN", "UNKNOWN", claim, "WAIT", "PARTIAL", true))
+            assertFalse(BridgeResponsePolicy.screenRescanAllowed("WAIT", claim, 10, 11, 10, 11))
+        }
+        for (decision in listOf("PASS", "CALL", "PUT", "ELIGIBLE", "CONFIRMED")) {
+            assertFalse(BridgeResponsePolicy.isWait("WAIT", decision))
+            assertFalse(BridgeResponsePolicy.screenRescanAllowed(decision, "CLIENT_CLAIM", 10, 11, 10, 11))
+        }
+    }
     @Test fun sourceDoesNotRenderControlCharacters() {
         assertEquals("ExternalFeed", BridgeResponsePolicy.safeSource("External\nFeed"))
         assertEquals(80, BridgeResponsePolicy.safeSource("a".repeat(120)).length)

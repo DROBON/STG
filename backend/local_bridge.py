@@ -30,12 +30,14 @@ if __package__:
     from .candle_intelligence import ScreenCandleTracker, price as screen_price, patterns as candle_patterns
     from .screen_research_eligibility import screen_research_eligibility
     from .candle_adapters import eligible_live_analysis
+    from .live_k3 import LiveK3Coordinator
 else:
     from evidence_provenance import LiveEvidenceLedger
     from decision_lifecycle import WaitDecisionLifecycle
     from candle_intelligence import ScreenCandleTracker, price as screen_price, patterns as candle_patterns
     from screen_research_eligibility import screen_research_eligibility
     from candle_adapters import eligible_live_analysis
+    from live_k3 import LiveK3Coordinator
 
 PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
 MAX_BODY = 2048
@@ -69,6 +71,8 @@ class State:
         self.generation = 0
         self.observation_revision = 0  # Every accepted event invalidates earlier evidence, including same-market refreshes.
         self.evidence_ledger = LiveEvidenceLedger(TTL)
+        # No source or candidate issuer exists and no client route can issue K3 tickets.
+        self.live_k3 = LiveK3Coordinator()
         self.decisions = WaitDecisionLifecycle(TTL, decision_history)
         self._instance = secrets.token_hex(16)  # Old jobs cannot match a replacement State.
         self.history = history
@@ -494,6 +498,7 @@ class State:
                                   'NO_CANDIDATE_BOUND_FINAL_ACQUISITION']},
                 'account_verification':'UNAVAILABLE', 'gate_evaluation': gate_report,
                 'live_admission': eligible_live_analysis(None),
+                'live_source': self.live_k3.source_status(),
                 'k3_capability':'IMPLEMENTED_DENY_ALL_NO_AUTHENTICATED_CANDIDATE',
                 'decision_lifecycle': lifecycle,
                 'decision_history_status': 'DISABLED' if self.decisions.history is None else ('ERROR' if self.decisions.history_error else 'ENABLED'),
@@ -521,7 +526,7 @@ class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, address, token, state=None, outcome_history=None, early_history=None, mtf_history=None, pattern_history=None, zone_history=None, dataset_history=None):
+    def __init__(self, address, token, state=None, outcome_history=None, early_history=None, mtf_history=None, pattern_history=None, zone_history=None, dataset_history=None, live_store=None):
         if address[0] != '127.0.0.1':
             raise ValueError('loopback only')
         super().__init__(address, Handler)
@@ -534,9 +539,18 @@ class LocalServer(ThreadingHTTPServer):
         self.pattern_history = pattern_history
         self.zone_history = zone_history
         self.dataset_history = dataset_history
+        self.live_store = live_store
         self.session_lock = threading.Lock()
         self.sessions = {}
         self.login_attempts = []
+
+    def live_store_status(self):
+        if self.live_store is None:
+            return {'state':'DISABLED','decision':'WAIT','reason':'LIVE_STORE_NOT_PREPARED'}
+        try:
+            return self.live_store.status()
+        except (sqlite3.Error, OSError, ValueError):
+            return {'state':'BLOCKED','decision':'WAIT','reason':'LIVE_STORE_UNAVAILABLE_OR_CORRUPT'}
 
     def process_request(self, request, client_address):
         # A finite worker budget prevents idle local connections from creating
@@ -698,7 +712,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.screen_history_response(); return
             if path.endswith('/history'):
                 self.history_response(); return
-            self.reply(200, {'status': self.server.state.status()}); return
+            status = self.server.state.status()
+            status['live_evidence_storage'] = self.server.live_store_status()
+            self.reply(200, {'status': status}); return
         if not self.authorized(): return
         if path == '/api/zone-history':
             self.zone_history_response(); return
@@ -1164,6 +1180,7 @@ def main():
     parser.add_argument('--record-pattern-research', action='store_true', help='opt in to private offline pattern lifecycle history (includes claimed OHLC; not signals)')
     parser.add_argument('--record-zone-research', action='store_true', help='opt in to private offline pivot-zone/proxy history (includes claimed OHLC; not signals)')
     parser.add_argument('--record-candle-datasets', action='store_true', help='opt in to unencrypted private research candles for deterministic replay; never live history')
+    parser.add_argument('--prepare-live-evidence-store', action='store_true', help='opt in to separate empty-only live schema; no source is approved and writes remain disabled')
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error('port must be 1024..65535')
@@ -1260,7 +1277,17 @@ def main():
             dataset_history = ResearchDatasetHistory(args.config_dir / 'candle-datasets.sqlite3')
         except (ValueError, OSError, sqlite3.Error) as exc:
             raise SystemExit('Cannot initialize private research datasets; check permissions and database.') from exc
-    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history, screen_history), outcome_history, early_history, mtf_history, pattern_history, zone_history, dataset_history)
+    live_store = None
+    if args.prepare_live_evidence_store:
+        try:
+            if __package__:
+                from .live_evidence_store import VerifiedLiveStore
+            else:
+                from live_evidence_store import VerifiedLiveStore
+            live_store = VerifiedLiveStore(args.config_dir / 'live-evidence.sqlite3')
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise SystemExit('Cannot initialize empty live evidence store; check permissions and integrity.') from exc
+    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history, screen_history), outcome_history, early_history, mtf_history, pattern_history, zone_history, dataset_history, live_store)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(str(args.config_dir / 'cert.pem'), str(args.config_dir / 'key.pem'))
