@@ -3,9 +3,16 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const {execFileSync} = require('node:child_process');
 
 (async () => {
-  const ids = ['connection','bridge','scanner','pair','market-type','detection','observed','market-note','feed','price','signal','reason','updated'];
+  const ids = ['connection','bridge','scanner','screen-status','pair','market-type','detection','observed','market-note','feed','price','signal','reason','updated','gate-status','gate-list'];
+  const gateIds = ['TARGET_APP_CHART','PAIR_VERIFIED','TIMEFRAME_VERIFIED','MARKET_CLASSIFICATION','ENGINE_MATCH','SOURCE_QUALITY',
+    'DATA_FRESHNESS','SCREEN_CURRENT','EXTRACTION_QUALITY','CANDLE_INTEGRITY','MISSING_DATA','SOURCE_SCREEN_CONFLICT',
+    'PATTERN_EVIDENCE','PATTERN_CONFIRMATION','STRUCTURE','REGIME','SUPPORT_RESISTANCE_RISK','REJECTION_BREAKOUT',
+    'DIRECTIONAL_CONFLICT','OPPOSING_ZONE_RISK','ENTRY_TIMING','SIGNAL_FRESHNESS','FINAL_RESCAN',
+    'FINAL_PRICE_CANDLE_REVALIDATION','INVALIDATION','EXPIRY_TIMEFRAME','OTC_CALIBRATION','MODEL_ANALYSIS_REVISION'];
+  const fullReport = () => ({decision:'WAIT', gates:gateIds.map(id => ({id, status:'UNKNOWN', critical:true})), blocking_gates:[...gateIds]});
   const elements = Object.fromEntries(ids.map(id => [id, {
     textContent: '', innerHTML: '',
     classList: { items: new Set(), add(name) { this.items.add(name); }, remove(name) { this.items.delete(name); } }
@@ -28,8 +35,57 @@ const vm = require('node:vm');
   assert.equal(elements.detection.textContent, 'UNVERIFIED');
   assert.equal(elements.scanner.textContent, 'HEADER OBSERVED UNVERIFIED');
   assert.equal(elements.signal.textContent, 'WAIT'); // Reject even a malformed CALL from the server.
-  assert.match(elements.reason.textContent, /2 critical gates blocking \(evidence check only\)/);
+  assert.doesNotMatch(elements.reason.textContent, /critical gates blocking/); // Incomplete inventory cannot be counted.
+  assert.match(elements['gate-status'].textContent, /অবৈধ/);
   assert.match(elements.reason.textContent, /WAIT decision: EXPIRED/);
+
+  next = response({...observation, gate_evaluation:fullReport(), screen_diagnostic:{classification:'CLIENT_CLAIM', decision:'WAIT',
+    geometry_status:'PARTIAL', candidates:2, frame_id:12}});
+  interval(); await tick();
+  assert.equal(elements['screen-status'].textContent, 'PARTIAL · UNVERIFIED');
+  assert.match(elements.reason.textContent, /28 critical gates blocking/);
+  assert.match(elements['gate-list'].textContent, /TIMEFRAME_VERIFIED/);
+  assert.match(elements['gate-list'].textContent, /FINAL_RESCAN/);
+  assert.equal(elements['gate-list'].textContent.split('\n').length, 28);
+  assert.equal(elements.signal.textContent, 'WAIT');
+
+  // Feed the real backend's synthetic no-observation status through the UI.
+  const actual = JSON.parse(execFileSync('python3', ['-c',
+    'import json; from backend.local_bridge import State; print(json.dumps(State().status()))'],
+    {cwd:__dirname + '/..', encoding:'utf8'}));
+  next = response(actual);
+  interval(); await tick();
+  assert.match(elements.reason.textContent, /28 critical gates blocking/);
+  assert.equal(elements['gate-list'].textContent.split('\n').length, 28);
+  assert.equal(elements.signal.textContent, 'WAIT');
+  assert.equal(elements['screen-status'].textContent, 'UNAVAILABLE');
+
+  const forged = fullReport(); forged.gates[0] = {...forged.gates[1]};
+  next = response({...observation, gate_evaluation:forged});
+  interval(); await tick();
+  assert.match(elements['gate-status'].textContent, /অবৈধ/);
+  assert.doesNotMatch(elements['gate-list'].textContent, /FINAL_RESCAN/);
+  assert.equal(elements.signal.textContent, 'WAIT');
+
+  next = response({...observation, gate_evaluation:fullReport(), screen_diagnostic:{classification:'VERIFIED', decision:'WAIT',
+    geometry_status:'PARTIAL', candidates:2, frame_id:12}});
+  interval(); await tick();
+  assert.equal(elements['screen-status'].textContent, 'UNAVAILABLE');
+  next = response({...observation, gate_evaluation:fullReport(), screen_diagnostic:{classification:'CLIENT_CLAIM', decision:'WAIT',
+    geometry_status:'PARTIAL', candidates:0, frame_id:12}});
+  interval(); await tick();
+  assert.equal(elements['screen-status'].textContent, 'UNAVAILABLE');
+
+  const inconsistent = fullReport(); inconsistent.blocking_gates.pop();
+  next = response({...observation, gate_evaluation:inconsistent});
+  interval(); await tick();
+  assert.match(elements['gate-status'].textContent, /অবৈধ/);
+  const fakePass = fullReport(); fakePass.gates.forEach(g => { g.status = 'PASS'; }); fakePass.blocking_gates = [];
+  next = response({...observation, gate_evaluation:fakePass});
+  interval(); await tick();
+  assert.match(elements['gate-status'].textContent, /সিগন্যাল WAIT/);
+  assert.match(elements['gate-list'].textContent, /অনুমোদন নয়/);
+  assert.equal(elements.signal.textContent, 'WAIT');
 
   next = response({detection: {asset: 'EUR/USD', market_type: 'NORMAL', status: 'STALE'}, reason: 'STALE'});
   interval(); await tick();
@@ -44,8 +100,10 @@ const vm = require('node:vm');
   interval(); await tick();
   assert.equal(elements.bridge.textContent, 'OFFLINE');
   assert.equal(elements.scanner.textContent, 'UNAVAILABLE');
+  assert.equal(elements['screen-status'].textContent, 'UNAVAILABLE');
   assert.equal(elements.pair.textContent, 'Market unknown');
   assert.equal(elements.signal.textContent, 'WAIT');
+  assert.doesNotMatch(elements['gate-list'].textContent, /FINAL_RESCAN/);
 
   next = response(observation);
   interval(); await tick();

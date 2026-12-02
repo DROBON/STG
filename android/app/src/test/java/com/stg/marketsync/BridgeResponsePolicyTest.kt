@@ -24,6 +24,15 @@ class BridgeResponsePolicyTest {
         assertEquals("Evidence unavailable or unverified", BridgeResponsePolicy.waitReason("CALL\nverified"))
         assertEquals("Evidence unavailable or unverified", BridgeResponsePolicy.waitReason(null))
     }
+    @Test fun blockerGuidanceUsesOnlyAllowlistedIdsAndNeverSignalsReadiness() {
+        assertEquals("উৎস যাচাই হয়নি · টাইমফ্রেম যাচাই হয়নি · ক্যান্ডেল যাচাই হয়নি",
+            BridgeResponsePolicy.waitBlockers(listOf("CANDLE_INTEGRITY", "TIMEFRAME_VERIFIED", "SOURCE_QUALITY", "FINAL_RESCAN")))
+        assertEquals("গেট যাচাই অসম্পূর্ণ", BridgeResponsePolicy.waitBlockers(null))
+        assertEquals("গেট যাচাই অসম্পূর্ণ", BridgeResponsePolicy.waitBlockers(emptyList()))
+        assertEquals("গেট যাচাই অসম্পূর্ণ", BridgeResponsePolicy.waitBlockers(listOf("CALL")))
+        assertEquals("গেট যাচাই অসম্পূর্ণ", BridgeResponsePolicy.waitBlockers(listOf("SOURCE_QUALITY", "SOURCE_QUALITY")))
+        assertEquals("নিরাপত্তা শর্ত পূরণ হয়নি", BridgeResponsePolicy.waitBlockers(listOf("STRUCTURE")))
+    }
     @Test fun screenMetadataContractIsBoundedAndCannotClaimVerification() {
         val id = "a".repeat(32)
         assertTrue(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 4, "OCR_ESTIMATE"))

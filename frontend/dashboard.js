@@ -3,11 +3,41 @@
   const el = (id) => document.getElementById(id);
   let inflight = false;
   let visibilityGeneration = 0;
+  // The fixed inventory is descriptive only. A reported PASS is not signal authorization.
+  const gateLabels = Object.freeze({
+    TARGET_APP_CHART:'অ্যাপ ও চার্ট শনাক্তকরণ', PAIR_VERIFIED:'পেয়ার যাচাই', TIMEFRAME_VERIFIED:'টাইমফ্রেম যাচাই',
+    MARKET_CLASSIFICATION:'NORMAL/OTC শনাক্তকরণ', ENGINE_MATCH:'সঠিক মার্কেট ইঞ্জিন', SOURCE_QUALITY:'তথ্যের উৎস ও অনুমতি',
+    DATA_FRESHNESS:'তথ্যের সতেজতা', SCREEN_CURRENT:'বর্তমান স্ক্রিন', EXTRACTION_QUALITY:'স্ক্রিন থেকে তথ্য সংগ্রহ',
+    CANDLE_INTEGRITY:'ক্যান্ডেলের অখণ্ডতা', MISSING_DATA:'অনুপস্থিত তথ্য', SOURCE_SCREEN_CONFLICT:'উৎস ও স্ক্রিনের অমিল',
+    PATTERN_EVIDENCE:'প্যাটার্ন প্রমাণ', PATTERN_CONFIRMATION:'প্যাটার্ন নিশ্চিতকরণ', STRUCTURE:'মার্কেট স্ট্রাকচার',
+    REGIME:'মার্কেট অবস্থা', SUPPORT_RESISTANCE_RISK:'সাপোর্ট ও রেজিস্ট্যান্স ঝুঁকি', REJECTION_BREAKOUT:'রিজেকশন ও ব্রেকআউট',
+    DIRECTIONAL_CONFLICT:'দিকসংক্রান্ত বিরোধ', OPPOSING_ZONE_RISK:'বিপরীত জোনের ঝুঁকি', ENTRY_TIMING:'এন্ট্রির সময়',
+    SIGNAL_FRESHNESS:'সিগন্যালের সতেজতা', FINAL_RESCAN:'শেষবার পুনরায় যাচাই',
+    FINAL_PRICE_CANDLE_REVALIDATION:'শেষ মূল্য ও ক্যান্ডেল যাচাই', INVALIDATION:'সিগন্যাল বাতিলের শর্ত',
+    EXPIRY_TIMEFRAME:'মেয়াদ ও টাইমফ্রেম', OTC_CALIBRATION:'OTC ক্যালিব্রেশন', MODEL_ANALYSIS_REVISION:'বিশ্লেষণের বর্তমান সংস্করণ'
+  });
+  const gateIds = Object.keys(gateLabels);
+  const statusLabels = Object.freeze({PASS:'PASS · অনুমোদন নয়', FAIL:'ব্যর্থ', UNKNOWN:'অজানা', NOT_APPLICABLE:'প্রযোজ্যতা অজানা/ব্লকিং'});
+  function validatedGates(report) {
+    if (!report || report.decision !== 'WAIT' || !Array.isArray(report.gates) || report.gates.length !== gateIds.length ||
+        !Array.isArray(report.blocking_gates)) return null;
+    const states = new Map();
+    for (const gate of report.gates) {
+      if (!gate || !Object.prototype.hasOwnProperty.call(gateLabels, gate.id) || states.has(gate.id) || gate.critical !== true ||
+          !Object.prototype.hasOwnProperty.call(statusLabels, gate.status)) return null;
+      states.set(gate.id, gate.status);
+    }
+    const blocked = gateIds.filter(id => states.get(id) !== 'PASS');
+    if (report.blocking_gates.length !== blocked.length || new Set(report.blocking_gates).size !== blocked.length ||
+        blocked.some(id => !report.blocking_gates.includes(id))) return null;
+    return {states, blocked};
+  }
   function clearStatus(message) {
     el('connection').classList.remove('online');
     el('connection').innerHTML = '<span class="dot"></span> OFFLINE';
     el('bridge').textContent = 'OFFLINE';
     el('scanner').textContent = 'UNAVAILABLE';
+    el('screen-status').textContent = 'UNAVAILABLE';
     el('pair').textContent = 'Market unknown';
     el('market-type').textContent = 'UNKNOWN';
     el('detection').textContent = 'UNKNOWN';
@@ -17,6 +47,8 @@
     el('price').textContent = 'UNAVAILABLE';
     el('signal').textContent = 'WAIT';
     el('reason').textContent = message;
+    el('gate-status').textContent = 'গেট তথ্য পাওয়া যায়নি · WAIT';
+    el('gate-list').textContent = 'গেট তথ্য পাওয়া যায়নি।';
   }
   async function refresh() {
     if (inflight) return;
@@ -43,6 +75,13 @@
         'TARGET_NOT_FOREGROUND', 'SETTINGS_REQUIRED', 'RESYNC_REQUIRED', 'HEADER_UNAVAILABLE', 'MARKET_NOT_DETECTED',
         'HEADER_OBSERVED_UNVERIFIED', 'STALE', 'UNAVAILABLE'];
       el('scanner').textContent = knownScanStates.includes(scan) ? scan.replace(/_/g, ' ') : 'UNAVAILABLE';
+      const screen = status.screen_diagnostic;
+      const screenStates = ['PARTIAL', 'MISSING', 'INVALID', 'BLANK_FRAME', 'UNCHANGED_UNVERIFIED'];
+      const validScreen = recognized && screen && screen.classification === 'CLIENT_CLAIM' && screen.decision === 'WAIT' &&
+        screenStates.includes(screen.geometry_status) && Number.isSafeInteger(screen.frame_id) && screen.frame_id > 0 &&
+        Number.isSafeInteger(screen.candidates) && screen.candidates >= 0 && screen.candidates <= 128 &&
+        ((screen.geometry_status === 'PARTIAL') === (screen.candidates > 0));
+      el('screen-status').textContent = validScreen ? `${screen.geometry_status.replace(/_/g, ' ')} · UNVERIFIED` : 'UNAVAILABLE';
       el('pair').textContent = recognized ? detection.asset : 'Market unknown';
       el('market-type').textContent = recognized ? detection.market_type : 'UNKNOWN';
       el('detection').textContent = recognized ? 'UNVERIFIED' : (detection.status === 'STALE' ? 'STALE' : 'UNKNOWN');
@@ -51,9 +90,12 @@
       // This UI deliberately never renders an actionable signal or unverified price.
       el('signal').textContent = 'WAIT';
       const reason = typeof status.reason === 'string' ? status.reason.slice(0, 120) : 'No verified price';
-      const gateReport = status.gate_evaluation;
-      const gateCount = gateReport && gateReport.decision === 'WAIT' && Array.isArray(gateReport.blocking_gates) && gateReport.blocking_gates.length <= 28
-        ? gateReport.blocking_gates.length : null;
+      const gates = validatedGates(status.gate_evaluation);
+      const gateCount = gates === null ? null : gates.blocked.length;
+      el('gate-status').textContent = gates === null ? 'অসম্পূর্ণ বা অবৈধ গেট তথ্য · WAIT' :
+        `${gateCount}টি শর্ত ব্লক করছে · সিগন্যাল WAIT`;
+      el('gate-list').textContent = gates === null ? 'সব শর্ত নির্ভরযোগ্যভাবে পাওয়া যায়নি।' :
+        gateIds.map(id => `${gateLabels[id]} (${id}): ${statusLabels[gates.states.get(id)]}`).join('\n');
       const life = status.decision_lifecycle;
       const lifeState = life && ['WAIT', 'EXPIRED', 'INVALIDATED'].includes(life.state) ? life.state : null;
       el('reason').textContent = reason + (gateCount === null ? '' : ` · ${gateCount} critical gates blocking (evidence check only)`) +

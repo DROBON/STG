@@ -11,6 +11,24 @@ object BridgeResponsePolicy {
         "MARKET UNKNOWN OR STALE" -> "Market unknown or stale"
         else -> "Evidence unavailable or unverified"
     }
+    private val knownGates = setOf("TARGET_APP_CHART", "PAIR_VERIFIED", "TIMEFRAME_VERIFIED", "MARKET_CLASSIFICATION",
+        "ENGINE_MATCH", "SOURCE_QUALITY", "DATA_FRESHNESS", "SCREEN_CURRENT", "EXTRACTION_QUALITY", "CANDLE_INTEGRITY",
+        "MISSING_DATA", "SOURCE_SCREEN_CONFLICT", "PATTERN_EVIDENCE", "PATTERN_CONFIRMATION", "STRUCTURE", "REGIME",
+        "SUPPORT_RESISTANCE_RISK", "REJECTION_BREAKOUT", "DIRECTIONAL_CONFLICT", "OPPOSING_ZONE_RISK", "ENTRY_TIMING",
+        "SIGNAL_FRESHNESS", "FINAL_RESCAN", "FINAL_PRICE_CANDLE_REVALIDATION", "INVALIDATION", "EXPIRY_TIMEFRAME",
+        "OTC_CALIBRATION", "MODEL_ANALYSIS_REVISION")
+    /** Render only fixed safety guidance, never arbitrary server text or a readiness claim. */
+    fun waitBlockers(blocked: List<String>?): String {
+        if (blocked == null || blocked.isEmpty() || blocked.size > knownGates.size ||
+            blocked.toSet().size != blocked.size || blocked.any { it !in knownGates })
+            return "গেট যাচাই অসম্পূর্ণ"
+        val items = listOf(
+            "SOURCE_QUALITY" to "উৎস যাচাই হয়নি", "PAIR_VERIFIED" to "পেয়ার যাচাই হয়নি",
+            "TIMEFRAME_VERIFIED" to "টাইমফ্রেম যাচাই হয়নি", "CANDLE_INTEGRITY" to "ক্যান্ডেল যাচাই হয়নি",
+            "FINAL_RESCAN" to "শেষ যাচাই অসম্পূর্ণ", "OTC_CALIBRATION" to "OTC ক্যালিব্রেশন অসম্পূর্ণ"
+        ).filter { it.first in blocked }.take(3).map { it.second }
+        return if (items.isEmpty()) "নিরাপত্তা শর্ত পূরণ হয়নি" else items.joinToString(" · ")
+    }
     fun screenEstimateAllowed(estimate: Map<String, String>?, geometry: String): Boolean {
         if (estimate == null) return true
         if (geometry != "PARTIAL" || estimate.keys != setOf("open", "high", "low", "close")) return false

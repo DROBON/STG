@@ -2,4 +2,6 @@
 
 .history{padding:20px 24px}.history p{line-height:1.5}.history ul{padding-left:20px;margin:12px 0 0;color:#d6e3d9;line-height:1.8;overflow-wrap:anywhere}.history li{font-size:12px}#history-status{color:#b1cab9;margin:12px 0 0}
 
+.gate-list{white-space:pre-line;overflow-wrap:anywhere;color:#d6e3d9;font-size:12px;line-height:1.9}#gate-status{color:#b1cab9;margin:12px 0}.history summary{cursor:pointer;color:#b9d3c2;font-weight:650}
+
 #replay-form{margin-top:20px;max-width:480px}#replay-form label{margin:16px 0 8px}#replay-status{margin-top:18px;color:#b1cab9;line-height:1.6}#replay-cycles{max-height:320px;overflow:auto}

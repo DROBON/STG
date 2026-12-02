@@ -78,8 +78,14 @@ object BackendBridge {
                             !data.optBoolean("fresh") -> "STALE"
                             else -> "FRESH (UNVERIFIED)"
                         }
+                        val report = state?.optJSONObject("gate_evaluation")
+                        val gateArray = report?.optJSONArray("blocking_gates")
+                        val blocked = if (report?.optString("decision") == "WAIT" && gateArray != null && gateArray.length() <= 28) {
+                            val values = (0 until gateArray.length()).map { gateArray.opt(it) }
+                            if (values.all { it is String }) values.filterIsInstance<String>() else null
+                        } else null
                         // Compare-and-set closes the gap between a UI market change and submit().
-                        val backendStatus = if (waitOnly) "WAIT · ${BridgeResponsePolicy.waitReason(state?.optString("reason"))}"
+                        val backendStatus = if (waitOnly) "WAIT · ${BridgeResponsePolicy.waitReason(state?.optString("reason"))} · ${BridgeResponsePolicy.waitBlockers(blocked)}"
                             else "INVALID BACKEND RESPONSE"
                         val instance = state?.optString("observation_instance", "") ?: ""
                         val revision = state?.optLong("observation_revision", -1) ?: -1
