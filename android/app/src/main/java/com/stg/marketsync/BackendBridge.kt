@@ -97,10 +97,10 @@ object BackendBridge {
         }
     }
 
-    // Opt-in frame metadata only. Never enqueue pixels, OCR text, scale or prices.
+    // Opt-in frame metadata and separately opted-in one-frame estimate. Never enqueue pixels or OCR text.
     private data class ScreenWork(val epoch: Long, val market: VersionedState.Capture<MarketState.Snapshot>,
         val frameId: Long, val observedAt: Long, val geometry: String, val candidates: Int, val ocr: String,
-        val result: (String) -> Unit)
+        val estimate: Map<String, String>?, val result: (String) -> Unit)
     private data class ScreenLease(val config: BridgeConfig.Connection, val instance: String, val revision: Long, val id: String)
     private val screenExecutor = Executors.newSingleThreadExecutor()
     private var screenEnabled = false
@@ -122,11 +122,12 @@ object BackendBridge {
     }
 
     @Synchronized fun submitScreenDiagnostics(context: Context, market: VersionedState.Capture<MarketState.Snapshot>,
-        frameId: Long, observedAt: Long, geometry: String, candidates: Int, ocr: String, result: (String) -> Unit) {
+        frameId: Long, observedAt: Long, geometry: String, candidates: Int, ocr: String,
+        estimate: Map<String, String>?, result: (String) -> Unit) {
         val snapshot = market.value
         if (!screenEnabled || !BridgeResponsePolicy.screenMetadataAllowed(snapshot.bridgeInstance, snapshot.bridgeRevision,
-                frameId, observedAt, geometry, candidates, ocr)) return
-        screenPending = ScreenWork(screenEpoch, market, frameId, observedAt, geometry, candidates, ocr, result)
+                frameId, observedAt, geometry, candidates, ocr) || !BridgeResponsePolicy.screenEstimateAllowed(estimate, geometry)) return
+        screenPending = ScreenWork(screenEpoch, market, frameId, observedAt, geometry, candidates, ocr, estimate?.toMap(), result)
         if (!screenRunning) {
             screenRunning = true
             screenExecutor.execute { drainScreen(context.applicationContext) }
@@ -169,6 +170,7 @@ object BackendBridge {
                 val chosenLease = lease ?: error("Screen lease unavailable")
                 val body = JSONObject().put("lease", chosenLease.id).put("frame_id", work.frameId).put("observed_at_ms", work.observedAt)
                     .put("geometry_status", work.geometry).put("candidates", work.candidates).put("ocr_status", work.ocr)
+                if (work.estimate != null) body.put("estimate", JSONObject(work.estimate))
                 val response = screenRequest(config, "/api/screen/frame", body, work.epoch).optJSONObject("status") ?: error("Missing status")
                 val diagnostic = response.optJSONObject("screen_diagnostic") ?: error("Missing diagnostic")
                 require(BridgeResponsePolicy.isWait(response.optString("state"), response.optString("signal")) &&

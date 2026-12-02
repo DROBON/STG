@@ -55,6 +55,25 @@ class ScreenBridgeTests(unittest.TestCase):
         lease = start(self.s, self.now + 1)
         with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 1, self.now + 1), self.now + 8)
 
+    def test_opt_in_estimate_reaches_candle_gate_but_never_becomes_verified(self):
+        lease = start(self.s, self.now)
+        estimate = {'open':'1.125', 'high':'1.200', 'low':'1.000', 'close':'1.175'}
+        result = self.s.screen_frame(frame(lease, 1, self.now, estimate=estimate), self.now)
+        self.assertTrue(result['screen_diagnostic']['estimate_processed'])
+        self.assertNotIn('estimate', result['screen_diagnostic'])
+        self.assertNotIn('1.125', str(result))
+        self.assertNotIn('1.125', str(self.s.screen_lease))
+        later_gate = next(g for g in self.s.status(self.now)['gate_evaluation']['gates'] if g['id'] == 'CANDLE_INTEGRITY')
+        self.assertIsNone(later_gate['provenance'])
+        gate = next(g for g in result['gate_evaluation']['gates'] if g['id'] == 'CANDLE_INTEGRITY')
+        self.assertEqual(gate['status'], 'UNKNOWN')
+        self.assertEqual(gate['evidence_source'], 'SCREEN_ESTIMATED')
+        self.assertEqual(gate['provenance']['status'], 'CLIENT_CLAIM')
+        self.assertEqual(result['signal'], 'WAIT')
+        invalid = {**estimate, 'high':'0.9'}
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 2, self.now + 1, estimate=invalid), self.now + 1)
+        self.assertEqual(self.s.status(self.now + 1)['screen_diagnostic']['status'], 'UNAVAILABLE')
+
     def test_blank_or_unchanged_frame_clears_frame_gate_evidence(self):
         lease = start(self.s, self.now)
         self.s.screen_frame(frame(lease, 1, self.now), self.now)

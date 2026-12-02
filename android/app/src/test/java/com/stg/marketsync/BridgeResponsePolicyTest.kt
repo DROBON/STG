@@ -34,6 +34,15 @@ class BridgeResponsePolicyTest {
         assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 129, "OCR_ESTIMATE"))
         assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 4, "VERIFIED"))
     }
+    @Test fun screenEstimateMustBeBoundedOhlcAndOnlyInPartialGeometry() {
+        val valid = mapOf("open" to "1.125", "high" to "1.200", "low" to "1.000", "close" to "1.175")
+        assertTrue(BridgeResponsePolicy.screenEstimateAllowed(null, "MISSING"))
+        assertTrue(BridgeResponsePolicy.screenEstimateAllowed(valid, "PARTIAL"))
+        assertFalse(BridgeResponsePolicy.screenEstimateAllowed(valid, "BLANK_FRAME"))
+        assertFalse(BridgeResponsePolicy.screenEstimateAllowed(valid + ("high" to "0.9"), "PARTIAL"))
+        assertFalse(BridgeResponsePolicy.screenEstimateAllowed(valid + ("open" to "NaN"), "PARTIAL"))
+        assertFalse(BridgeResponsePolicy.screenEstimateAllowed(valid + ("extra" to "1"), "PARTIAL"))
+    }
     @Test fun sourceDoesNotRenderControlCharacters() {
         assertEquals("ExternalFeed", BridgeResponsePolicy.safeSource("External\nFeed"))
         assertEquals(80, BridgeResponsePolicy.safeSource("a".repeat(120)).length)

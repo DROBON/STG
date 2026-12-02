@@ -21,7 +21,8 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
     private data class CaptureConfig(val crop: FloatArray, val bull: Int, val bear: Int, val allowOtc: Boolean,
-                                     val ocrCrop: FloatArray?, val scale: Array<String>?, val sendDiagnostics: Boolean)
+                                     val ocrCrop: FloatArray?, val scale: Array<String>?, val sendDiagnostics: Boolean,
+                                     val sendEstimate: Boolean)
     private var pendingCapture: CaptureConfig? = null // Never persist or reuse the Android permission result.
     private var scanView: TextView? = null
     private var compatibilityView: TextView? = null
@@ -53,7 +54,7 @@ class MainActivity : Activity() {
                 .putExtra("result", resultCode).putExtra("data", data).putExtra("crop", config.crop)
                 .putExtra("bull", config.bull).putExtra("bear", config.bear).putExtra("allow_otc", config.allowOtc)
                 .putExtra("ocr_crop", config.ocrCrop).putExtra("scale", config.scale)
-                .putExtra("send_diagnostics", config.sendDiagnostics))
+                .putExtra("send_diagnostics", config.sendDiagnostics).putExtra("send_estimate", config.sendEstimate))
         } catch (_: RuntimeException) { ScreenObservationState.set(ScreenObservationState.Snapshot("INTERRUPTED", "Cannot start capture service; request permission again")) }
     }
     private fun captureCommand(action: String) {
@@ -108,9 +109,13 @@ class MainActivity : Activity() {
         }
         column.addView(sendDiagnostics)
         val ocrArea = field("OCR crop within chart: left,top,right,bottom percent")
-        column.addView(TextView(this).apply { text = "Optional one-frame screen-estimated OHLC: supply two manually read prices and their vertical positions inside the chart crop. Linear-scale assumption, colors and coordinates are unverified; zoom/scroll/price scaling can invalidate them immediately. No timestamp, closed-candle proof or trading use. No values are sent to the bridge." })
+        column.addView(TextView(this).apply { text = "Optional one-frame screen-estimated OHLC: supply two manually read prices and their vertical positions inside the chart crop. Linear-scale assumption, colors and coordinates are unverified; zoom/scroll/price scaling can invalidate them immediately. No timestamp, closed-candle proof or trading use. Values stay on the device unless separately opted in below for the pinned same-phone bridge." })
         val allowEstimate = CheckBox(this).apply { text = "Enable a single unverified pixel price estimate for this session" }
         column.addView(allowEstimate)
+        val sendEstimate = CheckBox(this).apply {
+            text = "Also send this one-frame unverified estimated OHLC to the pinned same-phone bridge for this session. No screenshot or OCR text is sent; this is not broker data."
+        }
+        column.addView(sendEstimate)
         val topY = field("Top anchor position % from crop top")
         val topPrice = field("Top anchor price, dot-decimal")
         val bottomY = field("Bottom anchor position % from crop top")
@@ -142,7 +147,8 @@ class MainActivity : Activity() {
                     val connection = BridgeConfig.connection(this) ?: error("Configure the local bridge first")
                     require(java.net.URI(connection.endpoint).host == "127.0.0.1" && LocalTls.valid(connection.endpoint, connection.certificatePin))
                 }
-                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, allowOtc.isChecked, ocrCoords, scale, sendDiagnostics.isChecked)
+                require(!sendEstimate.isChecked || (sendDiagnostics.isChecked && allowEstimate.isChecked && scale != null))
+                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, allowOtc.isChecked, ocrCoords, scale, sendDiagnostics.isChecked, sendEstimate.isChecked)
                 val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 @Suppress("DEPRECATION")
                 startActivityForResult(manager.createScreenCaptureIntent(), 42)

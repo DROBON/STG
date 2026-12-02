@@ -45,6 +45,7 @@ class ScreenCaptureService : Service() {
     private var bull = 0; private var bear = 0
     private var allowOtc = false
     private var sendDiagnostics = false
+    private var sendEstimate = false
     private var lastDiagnosticSent = 0L // Main thread; metadata transport is separately opted in.
     private var lastDiagnosticStatus = ""
     private var ocrCrop: FloatArray? = null
@@ -141,6 +142,8 @@ class ScreenCaptureService : Service() {
             crop = area.copyOf(); bull = intent.getIntExtra("bull", 0); bear = intent.getIntExtra("bear", 0)
             allowOtc = intent.getBooleanExtra("allow_otc", false)
             sendDiagnostics = intent.getBooleanExtra("send_diagnostics", false)
+            sendEstimate = intent.getBooleanExtra("send_estimate", false)
+            require(!sendEstimate || (sendDiagnostics && intent.getStringArrayExtra("scale") != null))
             if (sendDiagnostics) {
                 val connection = BridgeConfig.connection(this) ?: error("Local bridge unavailable")
                 require(java.net.URI(connection.endpoint).host == "127.0.0.1" && LocalTls.valid(connection.endpoint, connection.certificatePin))
@@ -252,6 +255,7 @@ class ScreenCaptureService : Service() {
                         ScreenCandleExtractor.extract(pixels, w, h, bull, bear)
                     } finally { pixels.fill(0) } // Best effort; OS buffers are managed by Android.
                     val inputs = estimateInputs
+                    var estimatePayload: Map<String, String>? = null
                     var estimateNote = ""
                     if (inputs != null && health.state != "UNCHANGED_UNVERIFIED") {
                         estimateInputs = null // One frame only; no reuse after chart scaling or switching.
@@ -263,6 +267,7 @@ class ScreenCaptureService : Service() {
                             val scale = ScreenPriceEstimate.Calibration(top, bottom, java.math.BigDecimal(inputs[1]), java.math.BigDecimal(inputs[3]))
                             val estimate = ScreenPriceEstimate.estimate(result.shapes, h, scale, currentFrameId)
                             val last = estimate.candles.lastOrNull()
+                            if (last != null && sendEstimate) estimatePayload = mapOf("open" to last.open, "high" to last.high, "low" to last.low, "close" to last.close)
                             estimateNote = if (last == null) "Scale ${estimate.status}: ${estimate.reason}" else
                                 "${estimate.status}: ${estimate.candles.size} candidates; last O=${last.open} H=${last.high} L=${last.low} C=${last.close}. User-claimed linear scale, not verified; candle time/closure UNKNOWN."
                         }
@@ -283,7 +288,7 @@ class ScreenCaptureService : Service() {
                         "Sampled crop unchanged for ${health.unchangedForMs} ms; feed freshness unknown, candidates cleared. A static market is not proof of a stalled feed.", observedAt, 0, currentFrameId, metadataOcr)
                     else ScreenObservationState.Snapshot(result.status,
                         "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
-                    main.post { publishFrame(market, rev, now, snapshot) }
+                    main.post { publishFrame(market, rev, now, snapshot, estimatePayload) }
                 }
             } catch (_: Exception) { main.post { if (active && generation == rev) fail("INTERRUPTED", "Frame processing failed") } }
         }, workerHandler)
@@ -291,7 +296,8 @@ class ScreenCaptureService : Service() {
     }
     /** Runs on main. The market revision check and in-memory UI state commit share one lock. */
     private fun publishFrame(market: VersionedState.Capture<MarketState.Snapshot>, rev: Int,
-                             acquiredAt: Long, snapshot: ScreenObservationState.Snapshot) {
+                             acquiredAt: Long, snapshot: ScreenObservationState.Snapshot,
+                             estimate: Map<String, String>? = null) {
         val enabled = BridgeConfig.enabled(this)
         var published = false
         MarketState.ifCurrent(market) { latest ->
@@ -304,10 +310,10 @@ class ScreenCaptureService : Service() {
             }
         }
         if (published && sendDiagnostics && snapshot.frameId > 0 &&
-            (snapshot.status != lastDiagnosticStatus || acquiredAt - lastDiagnosticSent >= 4000L)) {
+            (estimate != null || snapshot.status != lastDiagnosticStatus || acquiredAt - lastDiagnosticSent >= 4000L)) {
             lastDiagnosticSent = acquiredAt; lastDiagnosticStatus = snapshot.status
             BackendBridge.submitScreenDiagnostics(this, market, snapshot.frameId, snapshot.observedAt,
-                snapshot.status, snapshot.candidates, snapshot.ocrStatus) { message ->
+                snapshot.status, snapshot.candidates, snapshot.ocrStatus, estimate) { message ->
                 main.post {
                     if (active && !paused && generation == rev && ScreenObservationState.current.frameId == snapshot.frameId) {
                         MarketState.ifCurrent(market) { ScreenObservationState.set(snapshot.copy(detail = snapshot.detail + " " + message)) }

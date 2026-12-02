@@ -25,9 +25,11 @@ from urllib.parse import parse_qs, urlsplit
 if __package__:
     from .evidence_provenance import LiveEvidenceLedger
     from .decision_lifecycle import WaitDecisionLifecycle
+    from .candle_intelligence import price as screen_price
 else:
     from evidence_provenance import LiveEvidenceLedger
     from decision_lifecycle import WaitDecisionLifecycle
+    from candle_intelligence import price as screen_price
 
 PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
 MAX_BODY = 2048
@@ -149,7 +151,20 @@ class State:
     def screen_frame(self, request, now=None):
         now = time.time() if now is None else now
         keys = {'lease','frame_id','observed_at_ms','geometry_status','candidates','ocr_status'}
-        if (not isinstance(request, dict) or set(request) != keys or
+        estimate = request.get('estimate') if isinstance(request, dict) else None
+        invalid_estimate = False
+        if isinstance(request, dict) and 'estimate' in request:
+            try:
+                if (not isinstance(estimate, dict) or set(estimate) != {'open','high','low','close'} or
+                        request.get('geometry_status') != 'PARTIAL' or
+                        any(not isinstance(estimate[k], str) for k in ('open','high','low','close'))):
+                    raise ValueError('invalid screen estimate')
+                op, hi, lo, close = (screen_price(estimate[k]) for k in ('open','high','low','close'))
+                if hi < max(op, lo, close) or lo > min(op, hi, close):
+                    raise ValueError('invalid screen estimate')
+            except (ValueError, TypeError, KeyError, ArithmeticError):
+                invalid_estimate = True
+        if (not isinstance(request, dict) or set(request) not in (keys, keys | {'estimate'}) or invalid_estimate or
                 not isinstance(request['lease'], str) or re.fullmatch(r'[0-9a-f]{32}', request['lease']) is None or
                 type(request['frame_id']) is not int or not 1 <= request['frame_id'] <= 2**53 or
                 type(request['observed_at_ms']) is not int or not 0 < request['observed_at_ms'] <= 2**53 or
@@ -184,8 +199,9 @@ class State:
             lease['frame'] = {'frame_id':request['frame_id'], 'observed_at':observed_at, 'acquired_at':now,
                               'expires_at':min(observed_at + 6, lease['expires_at']),
                               'geometry_status':request['geometry_status'], 'candidates':request['candidates'],
-                              'ocr_status':request['ocr_status']}
-            return self._status(now)
+                              'ocr_status':request['ocr_status'], 'estimate_processed':estimate is not None}
+            # OHLC is evaluated for this response only; it is not retained in the lease.
+            return self._status(now, estimate=dict(estimate) if estimate is not None else None)
 
     def stop_screen(self, request):
         if (not isinstance(request, dict) or set(request) != {'lease'} or not isinstance(request['lease'], str) or
@@ -223,7 +239,7 @@ class State:
         with self.lock:
             return self._status(time.time() if now is None else now)
 
-    def _status(self, now):
+    def _status(self, now, estimate=None):
         event = self.event
         fresh = bool(event and -5 <= now - event['timestamp'] <= TTL)
         asset = event['asset'] if fresh else ''
@@ -241,7 +257,8 @@ class State:
         if lease and lease['frame'] and now > lease['frame']['expires_at']:
             lease['frame'] = None  # Expired data cannot reappear after a clock change.
         screen = lease['frame'] if lease and lease['frame'] and 0 <= now - lease['frame']['observed_at'] <= 6 else None
-        gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision, screen_claim=screen)
+        screen_for_gate = {**screen, 'estimate':estimate} if screen else None
+        gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision, screen_claim=screen_for_gate)
         lifecycle = self.decisions.update(now=now, generation=self.generation, revision=self.observation_revision,
                                           asset=asset, market_type=kind, claimed_at=event['timestamp'] if event else now,
                                           provenance_status=gate_report['provenance_status'])

@@ -11,6 +11,19 @@ object BridgeResponsePolicy {
         "MARKET UNKNOWN OR STALE" -> "Market unknown or stale"
         else -> "Evidence unavailable or unverified"
     }
+    fun screenEstimateAllowed(estimate: Map<String, String>?, geometry: String): Boolean {
+        if (estimate == null) return true
+        if (geometry != "PARTIAL" || estimate.keys != setOf("open", "high", "low", "close")) return false
+        return try {
+            val values = listOf("open", "high", "low", "close").map { key ->
+                val text = estimate.getValue(key)
+                require(text.length <= 40 && text.matches(Regex("[0-9]{1,13}(\\.[0-9]{1,20})?")))
+                java.math.BigDecimal(text).also { require(it.signum() > 0 && it.precision() <= 30 && it < java.math.BigDecimal("10000000000000")) }
+            }
+            val (open, high, low, close) = values
+            high >= open && high >= low && high >= close && low <= open && low <= close
+        } catch (_: Exception) { false }
+    }
     fun screenMetadataAllowed(instance: String, revision: Long, frameId: Long, observedAt: Long,
                               geometry: String, candidates: Int, ocr: String): Boolean =
         instance.matches(Regex("[0-9a-f]{32}")) && revision in 1..9007199254740992L &&
