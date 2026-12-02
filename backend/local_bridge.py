@@ -23,9 +23,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 if __package__:
-    from .gate_evaluation import Evidence, evaluate_gates
+    from .evidence_provenance import LiveEvidenceLedger
 else:
-    from gate_evaluation import Evidence, evaluate_gates
+    from evidence_provenance import LiveEvidenceLedger
 
 PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
 MAX_BODY = 2048
@@ -45,6 +45,7 @@ class State:
         self.last_timestamp = 0.0
         self.generation = 0
         self.observation_revision = 0  # Every accepted event invalidates earlier evidence, including same-market refreshes.
+        self.evidence_ledger = LiveEvidenceLedger(TTL)
         self._instance = secrets.token_hex(16)  # Old jobs cannot match a replacement State.
         self.history = history
         self.history_error = False
@@ -98,6 +99,9 @@ class State:
             self.event = {'asset': asset, 'market_type': market_type, 'timestamp': timestamp,
                           'scan_status': scan_status, 'confidence': confidence if recognized else 0.0}
             self.observation_revision += 1
+            self.evidence_ledger.record_client_claim(claimed_at=timestamp, acquired_at=now, asset=asset,
+                                                     market_type=market_type, generation=self.generation,
+                                                     revision=self.observation_revision)
             if changed and self.history is not None:
                 try:
                     self.history.record(timestamp, asset, market_type, now)
@@ -140,15 +144,11 @@ class State:
         kind = event['market_type'] if fresh else 'UNKNOWN'
         reason = ('OTC SIGNALS DISABLED — MARKET UNVERIFIED' if kind == 'OTC' else
                   'NO VERIFIED BROKER PRICE OR LIVE FEED' if asset else 'MARKET UNKNOWN OR STALE')
-        # Only server-constructed, explicitly unverified accessibility observations enter this path.
-        # The public event cannot supply provenance, policy, gate results or VERIFIED evidence.
-        evidence = {}
-        if fresh and asset:
-            evidence['PAIR_VERIFIED'] = Evidence({'observed_pair': asset}, event['timestamp'], 'UNVERIFIED', 'ACCESSIBILITY')
-            evidence['MARKET_CLASSIFICATION'] = Evidence({'header_type': kind}, event['timestamp'], 'UNVERIFIED', 'ACCESSIBILITY')
-        gate_report = evaluate_gates(evidence, now, {'max_evidence_age_seconds': TTL})
+        # Called under State.lock: evaluate only ledger-issued client claims against current revision.
+        # No client can choose evidence provenance, trust level or policy through this endpoint.
+        gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision)
         return {'state': 'WAIT', 'signal': 'WAIT', 'reason': reason, 'gate_evaluation': gate_report,
-                'generation': self.generation,
+                'generation': self.generation, 'observation_revision': self.observation_revision,
                 'detection': {'asset': asset, 'market_type': kind,
                               'observed_at': dt.datetime.fromtimestamp(event['timestamp'], dt.timezone.utc).isoformat() if fresh and asset else None,
                               'status': 'UNVERIFIED' if asset else ('STALE' if event and not fresh else 'UNKNOWN')},

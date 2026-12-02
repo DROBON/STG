@@ -277,6 +277,14 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(status['gate_evaluation']['decision'], 'WAIT')
         self.assertTrue(all(g['status'] == 'UNKNOWN' for g in status['gate_evaluation']['gates']))
         self.assertEqual(len(status['gate_evaluation']['blocking_gates']), 28)
+        for gate in status['gate_evaluation']['gates']:
+            provenance = gate['provenance']
+            if provenance is not None:
+                self.assertEqual(provenance['status'], 'CLIENT_CLAIM')
+                self.assertEqual(provenance['integrity'], 'NOT_AUTHENTICATED')
+                self.assertEqual(provenance['revision'], status['observation_revision'])
+                self.assertIsNone(provenance['frame_id'])
+                self.assertIsNone(provenance['timeframe_seconds'])
 
     def test_historical_replay_is_authenticated_and_cannot_activate_signal(self):
         path = '/api/dashboard/candle-replay'
