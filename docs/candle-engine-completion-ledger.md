@@ -4,18 +4,18 @@
 
 | Feature ID | Status | Existing/new location | Missing requirement / next action | Tests or verification / blocker |
 |---|---|---|---|---|
-| TARGET | UNVERIFIED | `MarketAccessibilityService.kt`, `ChartCompatibility.kt` | No independently verified QxBroker package/header, chart or device; user config only | Kotlin synthetic policy tests; no TECNO LJ8 |
+| TARGET | BLOCKED | `MarketAccessibilityService.kt`, `ChartCompatibility.kt` | No independently verified QxBroker package/header, chart or device; user config only | Kotlin synthetic policy tests; no TECNO LJ8 |
 | CAPTURE | IMPLEMENTED_NOT_DEVICE_VERIFIED | `ScreenCaptureService.kt`, `ScreenObservationPolicy.kt`, `FrameHealth.kt` | Consent-based, user crop/colors, frame IDs, uniform-region warning, opt-in OTC geometry and conservative repeated-sample warning; no actual chart detection or exact OHLC | Kotlin synthetic tests; permission/lifecycle require physical device |
 | OCR | IMPLEMENTED_NOT_DEVICE_VERIFIED | `LocalTextOcr.kt`, `OcrProvider.kt`, `ScreenCaptureService.kt` | Bundled ML Kit Latin numeric-label crop recognition; confidence filter and bbox; not verified price/OHLC, pair/timeframe OCR absent | Numeric-format/confidence policy unit tests; actual recognizer/device not tested; SDK may send metrics on opt-in |
 | SOURCE | BLOCKED | `providers.py`, `market_data.py` | Default unavailable; existing Twelve Data research adapter requires key and is not QxBroker-compatible or connected | Provider parser tests only; no verified authorized free broker feed |
 | REAL | PARTIAL | `dual_market_research.py` | Isolated unverified NORMAL import and common shape analysis; no verified model/live data | Python synthetic and authenticated endpoint tests; no live result |
 | OTC | PARTIAL | `dual_market_research.py` | Isolated unverified OTC input, prior descriptive stats; no calibration, validated outcomes or real dataset | Python synthetic isolation/gap/no-lookahead tests; no broker OTC sample |
-| GATES | PARTIAL | `critical_gates.py` | 28-entry inventory; detects gaps/invalid rows, missing shape and OTC uncalibrated condition; other critical claims remain UNKNOWN; live gates/final rescan absent | Python malformed, NA, UNKNOWN, FAIL and evidence tests; no live validator |
+| GATES | PARTIAL | `critical_gates.py` | 28-entry inventory; detects gaps/invalid rows, missing shape and OTC uncalibrated condition; other critical claims remain UNKNOWN; adds unverified candle row/time evidence and explicit absent frame; live gates/final rescan absent | Python malformed, NA, UNKNOWN, FAIL and evidence tests; [bridge CI](https://github.com/DROBON/STG/actions/runs/46794443332); no live validator |
 | CONTEXT | PARTIAL | `candle_intelligence.py` | Prior-confirmed pivots, heuristic BOS/CHoCH shapes, failed breaks, pivot clusters and relative range regime; not calibrated or verified | Synthetic causal tests; no broker/device evidence |
 | SIGNAL | BLOCKED | `local_bridge.py`, `BubblePresentation.kt` | WAIT only; no CALL/PUT, final rescan, timing, lifecycle/outcomes | Regression tests; blocked on verified data and qualification |
 | REPLAY | PARTIAL | `candle_intelligence.py`, `dual_market_research.py`, `frontend/candle-replay.js` | Bounded offline research, not outcome backtesting/walk-forward | Python and Node synthetic tests; no valid performance claim |
 | SECURITY | PARTIAL | `local_bridge.py`, Android capture service | Local HTTPS/session, opt-in screen capture, no image storage/upload; Android/window-switch races remain | Controlled HTTPS tests; no security audit or device verification |
-| BUILD | PARTIAL | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `c64c0d04d8a043e5e095aa036ca2ca1abb467e45` | See checkpoint for artifact; no device test |
+| BUILD | IMPLEMENTED_NOT_DEVICE_VERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `1b5c2a73200eb59dd2728c074119795b423b36fb` | [Android CI](https://github.com/DROBON/STG/actions/runs/46794443305), 27 tests and lint; [bridge CI](https://github.com/DROBON/STG/actions/runs/46794443332), 80 Python and three Node suites. Artifact in checkpoint; no device test |
 
 Historical entries below describe earlier policy/CI snapshots and are not current OTC research rules.
 

@@ -91,6 +91,11 @@ jobs:
           grep -F "sdkVersion:'26'" android/apk-artifact/badging.txt
           grep -F "targetSdkVersion:'35'" android/apk-artifact/badging.txt
           "$tools/aapt" dump permissions "$apk" | tee android/apk-artifact/permissions.txt
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/stg-manifest-tree.txt"
+          if grep -Fq 'com.google.mlkit.common.internal.MlKitInitProvider' "$RUNNER_TEMP/stg-manifest-tree.txt"; then
+            echo '::error::ML Kit auto-initialization provider must be absent'; exit 1
+          fi
+          echo '::notice::ML Kit auto-initialization provider absent from packaged manifest'
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee android/apk-artifact/signature.txt
           (cd android/apk-artifact && sha256sum STG-Analyzer-debug.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
           echo "::notice::APK permissions: $(tr '\n' '|' < android/apk-artifact/permissions.txt)"

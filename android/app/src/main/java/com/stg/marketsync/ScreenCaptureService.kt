@@ -219,7 +219,7 @@ class ScreenCaptureService : Service() {
                                 val cropPixels = IntArray(ow * oh)
                                 try {
                                     for (yy in 0 until oh) System.arraycopy(pixels, (ot + yy) * w + ol, cropPixels, yy * ow, ow)
-                                    val provider = ocr ?: LocalTextOcr().also { ocr = it }
+                                    val provider = ocr ?: LocalTextOcr(applicationContext).also { ocr = it }
                                     val read = provider.recognize(cropPixels, ow, oh, currentFrameId, observedAt)
                                     if (read.status == "OCR_FAILED") ocrFailed = true
                                     ocrText = if (read.text != null) "${read.status}: ${read.text} (unverified, model confidence ${read.confidence}, crop-relative box ${read.bounds})" else "${read.status}: ${read.reason}"

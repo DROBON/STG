@@ -1,6 +1,8 @@
 package com.stg.marketsync
 
+import android.content.Context
 import android.graphics.Bitmap
+import com.google.mlkit.common.MlKit
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -10,8 +12,17 @@ import java.util.concurrent.TimeUnit
 /** Bundled ML Kit Latin text recognizer. Isolated to an explicitly selected crop.
  * Never logs, sends, persists or marks returned OCR as verified. Calls must run off main thread.
  */
-class LocalTextOcr : OcrProvider, AutoCloseable {
-    private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+class LocalTextOcr(context: Context) : OcrProvider, AutoCloseable {
+    companion object {
+        private var initialized = false
+        @Synchronized private fun initialize(context: Context) {
+            if (!initialized) { MlKit.initialize(context.applicationContext); initialized = true }
+        }
+    }
+    private val recognizer = run {
+        initialize(context) // Only constructed when the user opted into OCR for this session.
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
     override fun recognize(pixels: IntArray, width: Int, height: Int, frameId: Long, observedAtMs: Long): OcrProvider.Result {
         if (width !in 1..1024 || height !in 1..1024 || width.toLong() * height > 500000 || pixels.size != width * height)
             return OcrProvider.Result("OCR_FAILED", frameId, observedAtMs, reason = "Invalid OCR region")
