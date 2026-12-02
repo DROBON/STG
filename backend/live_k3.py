@@ -35,12 +35,12 @@ class LiveK3Coordinator:
         if (candidate.asset,candidate.market_type,candidate.account_context,candidate.period_seconds) != (
                 scope.asset,scope.market_type,scope.account_context,scope.period_seconds):
             raise ValueError('candidate and source scope differ')
-        now = time.monotonic()
+        now, wall = time.monotonic(), time.time()
         with self._lock:
             self._pending = {key:value for key,value in self._pending.items() if 0 <= now-value[3] <= 15}
             if len(self._pending) >= 64: raise ValueError('K3 ticket capacity reached')
             ticket = self._evaluator.issue(candidate)
-            self._pending[ticket] = (candidate,source_id,scope,now)
+            self._pending[ticket] = (candidate,source_id,scope,now,wall)
             return ticket
 
     def evaluate(self, ticket, candidate, source_id, scope):
@@ -52,8 +52,10 @@ class LiveK3Coordinator:
         if item is None:
             mismatch.append('UNKNOWN_OR_REUSED_NONCE')
         else:
-            original, bound_source, bound_scope, issued = item
-            if not 0 <= time.monotonic()-issued <= 15: mismatch.append('NONCE_EXPIRED_OR_CLOCK_CHANGED')
+            original, bound_source, bound_scope, issued, issued_wall = item
+            elapsed, wall_elapsed = time.monotonic()-issued, time.time()-issued_wall
+            if not 0 <= elapsed <= 15 or not 0 <= wall_elapsed <= 15 or abs(elapsed-wall_elapsed) > 2:
+                mismatch.append('NONCE_EXPIRED_OR_CLOCK_CHANGED')
             if type(candidate) is not Candidate or candidate != original: mismatch.append('CANDIDATE_SCOPE_OR_REVISION_MISMATCH')
             if source_id != bound_source: mismatch.append('SOURCE_MISMATCH')
             if type(scope) is not LiveScope or scope != bound_scope: mismatch.append('SCOPE_MISMATCH')

@@ -124,8 +124,15 @@ class K3IntegrationTests(unittest.TestCase):
 
     def test_expiry_and_restart_never_acquire(self):
         k3=LiveK3Coordinator(); ticket=k3.issue(CANDIDATE,'source-1',SCOPE)
-        original,source,scope,issued = k3._pending[ticket]
-        k3._pending[ticket] = (original,source,scope,issued-16)
+        original,source,scope,issued,wall = k3._pending[ticket]
+        k3._pending[ticket] = (original,source,scope,issued-16,wall-16)
+        with patch.object(k3._source,'acquire',wraps=k3._source.acquire) as acquire:
+            result=k3.evaluate(ticket,CANDIDATE,'source-1',SCOPE)
+            acquire.assert_not_called()
+        self.assertIn('NONCE_EXPIRED_OR_CLOCK_CHANGED',result['failures'])
+        ticket=k3.issue(CANDIDATE,'source-1',SCOPE)
+        original,source,scope,issued,wall = k3._pending[ticket]
+        k3._pending[ticket] = (original,source,scope,issued,wall+5)
         with patch.object(k3._source,'acquire',wraps=k3._source.acquire) as acquire:
             result=k3.evaluate(ticket,CANDIDATE,'source-1',SCOPE)
             acquire.assert_not_called()
