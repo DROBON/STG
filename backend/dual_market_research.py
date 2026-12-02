@@ -179,7 +179,9 @@ def candle_walk_forward(cycles, period, train_size=30, test_size=10, min_trainin
 
 
 def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, account_context=None, horizon_seconds=300,
-                         context_csv=None, context_period_seconds=None):
+                         context_csv=None, context_period_seconds=None, allow_unknown_research=False):
+    if type(allow_unknown_research) is not bool or (account_context == 'UNKNOWN' and not allow_unknown_research):
+        raise ValueError('unknown account requires explicitly isolated research')
     if market_type == 'NORMAL':
         engine = RealMarketResearch()
     elif market_type == 'OTC':
@@ -190,15 +192,17 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, ac
         context.prec = 60
         if account_context is not None and market_type != 'NORMAL':
             raise ValueError('OTC_MARKET_BLOCKED')
-        report = _analyze_csv(csv_text, asset, market_type, period, as_of, allow_otc_research=True, account_context=account_context)
+        parser_account = None if account_context == 'UNKNOWN' else account_context
+        report = _analyze_csv(csv_text, asset, market_type, period, as_of, allow_otc_research=True, account_context=parser_account)
         if (context_csv is None) != (context_period_seconds is None):
             raise ValueError('both context CSV and timeframe are required')
         context_cycles = None
         if context_csv is not None:
-            if account_context not in ('DEMO', 'REAL') or market_type != 'NORMAL' or context_period_seconds == period:
+            allowed_accounts = ('DEMO','REAL','UNKNOWN') if allow_unknown_research else ('DEMO','REAL')
+            if account_context not in allowed_accounts or market_type != 'NORMAL' or context_period_seconds == period:
                 raise ValueError('invalid multi-timeframe context scope')
             secondary = _analyze_csv(context_csv, asset, 'NORMAL', context_period_seconds, report['as_of_utc'],
-                                     account_context=account_context)
+                                     account_context=parser_account)
             # Reject ambiguous streams, including duplicate/reordered or malformed
             # rows. Missing intervals are preserved as missing, never synthesized.
             if report['counts']['INVALID'] or secondary['counts']['INVALID']:
@@ -241,7 +245,7 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, ac
                     streams = [dict(identity, period_seconds=period, rows=[as_row(cycle)]),
                                dict(identity, period_seconds=context_period_seconds, rows=[as_row(other)] if other else [])]
                     cycle['context_hypotheses']['multi_timeframe'] = compare_closed_bars(
-                        streams, account_context=account_context, asset=asset, as_of=close_at.isoformat())
+                        streams, account_context=account_context, asset=asset, as_of=close_at.isoformat(), allow_unknown_research=allow_unknown_research)
             prior.append(cycle)
         report.update({'engine_id': engine.engine_id, 'classification_status': 'REAL_MARKET_UNVERIFIED' if market_type == 'NORMAL' else 'OTC_UNVERIFIED',
                        'calibration_status': 'NOT_CALIBRATED', 'direction_candidate': None,
@@ -257,13 +261,13 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, ac
                 from early_research import historical_hypotheses
             report['early_research'] = historical_hypotheses(report['cycles'], asset=asset, account_context=account_context,
                                                              period=period, input_digest=report['input_utf8_sha256'],
-                                                             horizon_seconds=horizon_seconds)
+                                                             horizon_seconds=horizon_seconds, allow_unknown_research=allow_unknown_research)
             if __package__:
                 from .pattern_research_lifecycle import pattern_lifecycles, directional_hypotheses
             else:
                 from pattern_research_lifecycle import pattern_lifecycles, directional_hypotheses
             report['pattern_lifecycles'] = pattern_lifecycles(report['cycles'], account=account_context, asset=asset, period=period)
-            report['directional_pattern_hypotheses'] = directional_hypotheses(report['cycles'], account=account_context, asset=asset, period=period)
+            report['directional_pattern_hypotheses'] = directional_hypotheses(report['cycles'], account=account_context, asset=asset, period=period, allow_unknown_research=allow_unknown_research)
             if __package__:
                 from .zone_research_lifecycle import zone_lifecycles
             else:

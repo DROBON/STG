@@ -15,7 +15,7 @@
     if (document.hidden) {
       requestVersion++;
       if (controller) controller.abort();
-      clear('Replay cleared while in background. Imported file is not stored.');
+      clear('Replay cleared while in background. Raw file is not stored; separately opted-in candle records may remain.');
     }
   });
   const previewButton = document.getElementById('replay-preview');
@@ -230,7 +230,8 @@
       const zoneMessages = {DISABLED:'Zone recording is off.', RECORDED:'Zone history saved.',
         ALREADY_RECORDED:'Zone history already recorded.', NO_ZONES:'No zones to record.', ERROR:'Zone history could not be saved.'};
       const zoneMessage = zoneMessages[data.zone_history_status] || 'Zone history status unavailable.';
-      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${account} (user claim) · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. ${historyMessage} ${earlyMessage} ${mtfMessage} ${patternMessage} ${zoneMessage} Not live, not trading advice.`;
+      const datasetMessage = data.dataset_history_status === 'RECORDED_OR_EXISTING' ? 'Opt-in unverified candle dataset saved locally.' : data.dataset_history_status === 'ERROR' ? 'Candle dataset storage failed; replay is response-only.' : 'Candle dataset storage disabled or unavailable.';
+      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${account} (user claim) · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. ${historyMessage} ${earlyMessage} ${mtfMessage} ${patternMessage} ${zoneMessage} ${datasetMessage} Not live, not trading advice.`;
     } catch (_) {
       if (!document.hidden && version === requestVersion) clear('Import failed or unavailable. Verify CSV, market claim, size, pair and timeframe.');
     } finally {

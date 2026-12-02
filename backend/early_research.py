@@ -68,8 +68,9 @@ def historical_context_hypotheses(cycle, prior):
             'decision':'BLOCK', 'probability':None}
 
 
-def historical_hypotheses(cycles, *, asset, account_context, period, input_digest, horizon_seconds=300):
-    if (not isinstance(cycles, list) or len(cycles) > 2000 or account_context not in ('DEMO', 'REAL') or
+def historical_hypotheses(cycles, *, asset, account_context, period, input_digest, horizon_seconds=300, allow_unknown_research=False):
+    if (type(allow_unknown_research) is not bool or not isinstance(cycles, list) or len(cycles) > 2000 or
+            account_context not in (('DEMO', 'REAL', 'UNKNOWN') if allow_unknown_research else ('DEMO', 'REAL')) or
             not isinstance(asset, str) or asset not in PERSONAL_FOREX_CANDIDATES or type(period) is not int or period not in PERSONAL_PERIODS or
             type(horizon_seconds) is not int or horizon_seconds not in HORIZONS or
             not isinstance(input_digest, str) or len(input_digest) != 64 or any(c not in '0123456789abcdef' for c in input_digest)):

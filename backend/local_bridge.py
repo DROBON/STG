@@ -29,11 +29,13 @@ if __package__:
     from .decision_lifecycle import WaitDecisionLifecycle
     from .candle_intelligence import ScreenCandleTracker, price as screen_price, patterns as candle_patterns
     from .screen_research_eligibility import screen_research_eligibility
+    from .candle_adapters import eligible_live_analysis
 else:
     from evidence_provenance import LiveEvidenceLedger
     from decision_lifecycle import WaitDecisionLifecycle
     from candle_intelligence import ScreenCandleTracker, price as screen_price, patterns as candle_patterns
     from screen_research_eligibility import screen_research_eligibility
+    from candle_adapters import eligible_live_analysis
 
 PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
 MAX_BODY = 2048
@@ -491,6 +493,8 @@ class State:
                        'reasons':['NO_TRUSTED_FRESH_SOURCE', 'NO_VERIFIED_CLOSED_CANDLE',
                                   'NO_CANDIDATE_BOUND_FINAL_ACQUISITION']},
                 'account_verification':'UNAVAILABLE', 'gate_evaluation': gate_report,
+                'live_admission': eligible_live_analysis(None),
+                'k3_capability':'IMPLEMENTED_DENY_ALL_NO_AUTHENTICATED_CANDIDATE',
                 'decision_lifecycle': lifecycle,
                 'decision_history_status': 'DISABLED' if self.decisions.history is None else ('ERROR' if self.decisions.history_error else 'ENABLED'),
                 'screen_history_status': 'DISABLED' if self.screen_history is None else ('ERROR' if self.screen_history_error else 'ENABLED'),
@@ -517,7 +521,7 @@ class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, address, token, state=None, outcome_history=None, early_history=None, mtf_history=None, pattern_history=None, zone_history=None):
+    def __init__(self, address, token, state=None, outcome_history=None, early_history=None, mtf_history=None, pattern_history=None, zone_history=None, dataset_history=None):
         if address[0] != '127.0.0.1':
             raise ValueError('loopback only')
         super().__init__(address, Handler)
@@ -529,6 +533,7 @@ class LocalServer(ThreadingHTTPServer):
         self.mtf_history = mtf_history
         self.pattern_history = pattern_history
         self.zone_history = zone_history
+        self.dataset_history = dataset_history
         self.session_lock = threading.Lock()
         self.sessions = {}
         self.login_attempts = []
@@ -668,13 +673,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/':
             name = 'dashboard.html' if self.server.session_valid(self.current_session()) else 'login.html'
             self.static_file(name, 'text/html; charset=utf-8'); return
-        if path in ('/dashboard.css', '/dashboard.js', '/history.js', '/candle-replay.js', '/risk-preview.js'):
+        if path in ('/dashboard.css', '/dashboard.js', '/history.js', '/candle-replay.js', '/risk-preview.js', '/research-datasets.js'):
             self.static_file(path[1:], 'text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8'); return
-        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/screen-history', '/api/dashboard/wait-history', '/api/dashboard/outcomes', '/api/dashboard/early-history', '/api/dashboard/mtf-history', '/api/dashboard/pattern-history', '/api/dashboard/zone-history'):
+        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/screen-history', '/api/dashboard/wait-history', '/api/dashboard/outcomes', '/api/dashboard/early-history', '/api/dashboard/mtf-history', '/api/dashboard/pattern-history', '/api/dashboard/zone-history', '/api/dashboard/candle-datasets'):
             if self.headers.get('Origin') is not None and not self.valid_origin():
                 self.reply(403, {'error': 'invalid origin'}); return
             if not self.server.session_valid(self.current_session()):
                 self.reply(401, {'error': 'session required'}); return
+            if path.endswith('/candle-datasets'):
+                self.candle_datasets_response(); return
             if path.endswith('/zone-history'):
                 self.zone_history_response(); return
             if path.endswith('/pattern-history'):
@@ -827,6 +834,85 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {'error':'multi-timeframe history unavailable'}); return
         self.reply(200, {'enabled':history is not None, 'snapshots':rows, 'disagreements':episodes})
 
+    def candle_datasets_response(self):
+        try:
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+            if set(query) != {'account_context'} or len(query['account_context']) != 1 or query['account_context'][0] not in ('DEMO','REAL','UNKNOWN'):
+                raise ValueError('explicit scope required')
+        except ValueError:
+            self.reply(400, {'error':'invalid dataset scope'}); return
+        history = self.server.dataset_history
+        try:
+            rows = history.recent(query['account_context'][0]) if history is not None else []
+        except (sqlite3.Error, OSError, TypeError, ValueError):
+            self.reply(503, {'error':'dataset history unavailable or corrupt'}); return
+        self.reply(200, {'enabled':history is not None, 'datasets':rows})
+
+    def dataset_replay(self):
+        if not self.valid_origin() or not self.server.session_valid(self.current_session()):
+            self.reply(403, {'error':'session and same origin required'}); return
+        if self.server.dataset_history is None:
+            self.reply(503, {'error':'dataset history disabled'}); return
+        try:
+            if len(self.headers.get_all('Content-Type', [])) != 1 or self.headers.get_content_type() != 'application/json': raise ValueError('invalid request')
+            request = json.loads(self.bounded_body(2048).decode('utf-8'), object_pairs_hook=unique_json_object)
+            if not isinstance(request,dict) or not {'id','account_context'} <= set(request) <= {'id','account_context','context_id','horizon_seconds'}:
+                raise ValueError('invalid fields')
+            report = self.server.dataset_history.replay(request['id'],request['account_context'],request.get('context_id'),request.get('horizon_seconds',300))
+        except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError, sqlite3.Error, OSError):
+            self.reply(400, {'error':'dataset unavailable, corrupt or scope mismatch'}); return
+        self.reply(200, {'research':report})
+
+    def dataset_compare(self):
+        if not self.valid_origin() or not self.server.session_valid(self.current_session()):
+            self.reply(403, {'error':'session and same origin required'}); return
+        if self.server.dataset_history is None:
+            self.reply(503, {'error':'dataset history disabled'}); return
+        try:
+            if len(self.headers.get_all('Content-Type', [])) != 1 or self.headers.get_content_type() != 'application/json': raise ValueError('invalid request')
+            request = json.loads(self.bounded_body(2048).decode('utf-8'), object_pairs_hook=unique_json_object)
+            if not isinstance(request,dict) or set(request) != {'left','right','account_context'}: raise ValueError('invalid fields')
+            if __package__:
+                from .research_batch import compare_batches
+            else:
+                from research_batch import compare_batches
+            left = self.server.dataset_history.get(request['left'],request['account_context'])
+            right = self.server.dataset_history.get(request['right'],request['account_context'])
+            result = compare_batches(left,right)
+        except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError, sqlite3.Error, OSError):
+            self.reply(400, {'error':'datasets unavailable, corrupt or scope mismatch'}); return
+        self.reply(200, {'comparison':result})
+
+    def external_research(self):
+        """User-initiated research only; no caller-supplied key or endpoint."""
+        if not self.valid_origin() or not self.server.session_valid(self.current_session()):
+            self.reply(403, {'error':'session and same origin required'}); return
+        try:
+            if len(self.headers.get_all('Content-Type', [])) != 1 or self.headers.get_content_type() != 'application/json': raise ValueError('invalid request')
+            request = json.loads(self.bounded_body(2048).decode('utf-8'), object_pairs_hook=unique_json_object)
+            if not isinstance(request,dict) or set(request) != {'asset','period_seconds'}: raise ValueError('invalid fields')
+            if __package__:
+                from .candle_adapters import TwelveDataAdapter, MarketScope, EvidenceState
+                from .research_batch import replay_batch
+            else:
+                from candle_adapters import TwelveDataAdapter, MarketScope, EvidenceState
+                from research_batch import replay_batch
+            scope = MarketScope(request['asset'],'NORMAL',request['period_seconds'],'UNKNOWN')
+            batch = TwelveDataAdapter().fetch(scope, now=dt.datetime.now(dt.timezone.utc))
+            if batch.state != EvidenceState.VALIDATED:
+                self.reply(200, {'preview':batch.preview(),'research':None}); return
+            report = replay_batch(batch)
+            report['dataset_history_status'] = 'DISABLED'
+            if self.server.dataset_history is not None:
+                try:
+                    report['dataset_ids'] = self.server.dataset_history.record_many([batch])
+                    report['dataset_history_status'] = 'RECORDED_OR_EXISTING'
+                except (sqlite3.Error, OSError, ValueError, TypeError):
+                    report['dataset_history_status'] = 'ERROR'
+        except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError):
+            self.reply(400, {'error':'invalid external research request'}); return
+        self.reply(200, {'preview':batch.preview(), 'research':report})
+
     def import_preview(self):
         """Strict, response-only import preview; never saves or touches live state."""
         if not self.valid_origin() or not self.server.session_valid(self.current_session()):
@@ -870,13 +956,15 @@ class Handler(BaseHTTPRequestHandler):
                     from .candle_adapters import LocalCsvAdapter, MarketScope, EvidenceState
                 else:
                     from candle_adapters import LocalCsvAdapter, MarketScope, EvidenceState
-                if not isinstance(request['csv'], str) or ('context_csv' in request and not isinstance(request['context_csv'], str)):
-                    raise ValueError('CSV text required')
+                if (not isinstance(request['csv'], str) or ('context_csv' in request and not isinstance(request['context_csv'], str)) or
+                        (('context_csv' in request) != ('context_period_seconds' in request))):
+                    raise ValueError('CSV text and context timeframe required')
                 scope = MarketScope(request['asset'], request['market_type'], request['period_seconds'], request['account_context'])
-                batches = [LocalCsvAdapter(request['csv'].encode('utf-8')).fetch(scope, now=dt.datetime.now(dt.timezone.utc))]
+                imported_at = dt.datetime.now(dt.timezone.utc)
+                batches = [LocalCsvAdapter(request['csv'].encode('utf-8')).fetch(scope, now=imported_at)]
                 if 'context_csv' in request:
                     context_scope = MarketScope(request['asset'], request['market_type'], request.get('context_period_seconds'), request['account_context'])
-                    batches.append(LocalCsvAdapter(request['context_csv'].encode('utf-8')).fetch(context_scope, now=dt.datetime.now(dt.timezone.utc)))
+                    batches.append(LocalCsvAdapter(request['context_csv'].encode('utf-8')).fetch(context_scope, now=imported_at))
                 if any(batch.state != EvidenceState.VALIDATED for batch in batches):
                     self.reply(422, {'error':'Strict import rejected.', 'previews':[batch.preview() for batch in batches]}); return
                 strict_previews = [batch.preview() for batch in batches]
@@ -885,13 +973,21 @@ class Handler(BaseHTTPRequestHandler):
                 if 'context_csv' in request:
                     request['context_csv'] = request['context_csv'].removeprefix('\ufeff')
             if dual_market:
-                if __package__:
-                    from .dual_market_research import analyze_research_csv
+                if strict_import:
+                    if __package__:
+                        from .research_batch import replay_batch
+                    else:
+                        from research_batch import replay_batch
+                    result = replay_batch(batches[0], context=batches[1] if len(batches) > 1 else None,
+                                          horizon_seconds=request.get('horizon_seconds', 300))
                 else:
-                    from dual_market_research import analyze_research_csv
-                result = analyze_research_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'],
-                                              account_context=request['account_context'], horizon_seconds=request.get('horizon_seconds', 300),
-                                              context_csv=request.get('context_csv'), context_period_seconds=request.get('context_period_seconds'))
+                    if __package__:
+                        from .dual_market_research import analyze_research_csv
+                    else:
+                        from dual_market_research import analyze_research_csv
+                    result = analyze_research_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'],
+                                                  account_context=request['account_context'], horizon_seconds=request.get('horizon_seconds', 300),
+                                                  context_csv=request.get('context_csv'), context_period_seconds=request.get('context_period_seconds'))
             else:
                 if __package__:
                     from .candle_intelligence import analyze_csv
@@ -906,6 +1002,13 @@ class Handler(BaseHTTPRequestHandler):
         result['account_verification'] = 'USER_CLAIM_UNVERIFIED'
         if strict_previews is not None:
             result['strict_import_previews'] = strict_previews
+            result['dataset_history_status'] = 'DISABLED'
+            if self.server.dataset_history is not None:
+                try:
+                    result['dataset_ids'] = self.server.dataset_history.record_many(batches)
+                    result['dataset_history_status'] = 'RECORDED_OR_EXISTING'
+                except (sqlite3.Error, OSError, ValueError, TypeError):
+                    result['dataset_history_status'] = 'ERROR'
         if dual_market:
             zone_history = self.server.zone_history
             result['zone_history_status'] = 'DISABLED'
@@ -989,6 +1092,12 @@ class Handler(BaseHTTPRequestHandler):
             self.risk_preview(); return
         if path == '/api/dashboard/import-preview':
             self.import_preview(); return
+        if path == '/api/dashboard/candle-dataset-replay':
+            self.dataset_replay(); return
+        if path == '/api/dashboard/candle-dataset-compare':
+            self.dataset_compare(); return
+        if path == '/api/dashboard/external-research':
+            self.external_research(); return
         if path == '/api/dashboard/candle-replay':
             self.candle_replay(); return
         if path == '/api/dashboard/strict-market-research':
@@ -1054,6 +1163,7 @@ def main():
     parser.add_argument('--record-mtf-research', action='store_true', help='opt in to private offline multi-timeframe snapshots (includes claimed OHLC; not signals)')
     parser.add_argument('--record-pattern-research', action='store_true', help='opt in to private offline pattern lifecycle history (includes claimed OHLC; not signals)')
     parser.add_argument('--record-zone-research', action='store_true', help='opt in to private offline pivot-zone/proxy history (includes claimed OHLC; not signals)')
+    parser.add_argument('--record-candle-datasets', action='store_true', help='opt in to unencrypted private research candles for deterministic replay; never live history')
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error('port must be 1024..65535')
@@ -1140,7 +1250,17 @@ def main():
             zone_history = ZoneHistory(args.config_dir / 'zone-research.sqlite3')
         except (ValueError, OSError, sqlite3.Error) as exc:
             raise SystemExit('Cannot initialize private zone history; check permissions and database.') from exc
-    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history, screen_history), outcome_history, early_history, mtf_history, pattern_history, zone_history)
+    dataset_history = None
+    if args.record_candle_datasets:
+        try:
+            if __package__:
+                from .research_datasets import ResearchDatasetHistory
+            else:
+                from research_datasets import ResearchDatasetHistory
+            dataset_history = ResearchDatasetHistory(args.config_dir / 'candle-datasets.sqlite3')
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise SystemExit('Cannot initialize private research datasets; check permissions and database.') from exc
+    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history, screen_history), outcome_history, early_history, mtf_history, pattern_history, zone_history, dataset_history)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(str(args.config_dir / 'cert.pem'), str(args.config_dir / 'key.pem'))

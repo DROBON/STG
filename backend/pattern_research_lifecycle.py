@@ -38,7 +38,7 @@ _FORMATION_LENGTH = {name: (5 if 'THREE_METHODS' in name else 3 if name.startswi
      'THREE_WHITE_', 'THREE_BLACK_')) else 2) for name in _DIRECTIONAL}
 
 
-def directional_hypotheses(cycles, *, account, asset, period):
+def directional_hypotheses(cycles, *, account, asset, period, allow_unknown_research=False):
     """Causal response-only research on directional imported shapes.
 
     Close beyond the formation range in the expected direction is a hypothesis,
@@ -46,7 +46,8 @@ def directional_hypotheses(cycles, *, account, asset, period):
     close on the favorable side is a retest hypothesis. Five contiguous bars
     expire it; gaps leave it unresolved. Never used for signals or persistence.
     """
-    if account not in ('DEMO', 'REAL') or type(period) is not int or period <= 0:
+    if (type(allow_unknown_research) is not bool or account not in (('DEMO', 'REAL', 'UNKNOWN') if allow_unknown_research else ('DEMO', 'REAL')) or
+            type(period) is not int or period <= 0):
         raise ValueError('invalid directional research scope')
     records, active = [], {}
     prefix = hashlib.sha256(); previous = None

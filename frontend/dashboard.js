@@ -160,7 +160,7 @@
         ['NO_TRUSTED_FRESH_SOURCE','NO_VERIFIED_CLOSED_CANDLE','NO_CANDIDATE_BOUND_FINAL_ACQUISITION'].every(r => status.k3.reasons.includes(r));
       el('gate-status').textContent = (gates === null ? 'অসম্পূর্ণ বা অবৈধ গেট তথ্য · WAIT' :
         `${gateCount}টি শর্ত ব্লক করছে · সিগন্যাল WAIT`) +
-        (k3 ? ' · K3 BLOCKED: no trusted fresh source or verified closed candle' : ' · K3 UNKNOWN · WAIT');
+        (k3 ? ' · K3 BLOCKED: no trusted fresh source or verified closed candle; no candidate-bound final acquisition · confirmation BLOCKED' : ' · K3 UNKNOWN · WAIT');
       el('gate-list').textContent = gates === null ? 'সব শর্ত নির্ভরযোগ্যভাবে পাওয়া যায়নি।' :
         gateIds.map(id => `${gateLabels[id]} (${id}): ${statusLabels[gates.states.get(id)]}`).join('\n');
       const life = status.decision_lifecycle;

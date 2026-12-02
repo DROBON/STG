@@ -13,7 +13,7 @@ else:
     from candle_intelligence import PERSONAL_FOREX_CANDIDATES, PERSONAL_PERIODS, parse_row, timestamp
 
 
-def compare_closed_bars(streams, *, account_context, asset, as_of):
+def compare_closed_bars(streams, *, account_context, asset, as_of, allow_unknown_research=False):
     """Compare the most recent *closed* bar in each claimed timeframe.
 
     Each stream supplies its own identity and rows. Require an exact current
@@ -24,7 +24,7 @@ def compare_closed_bars(streams, *, account_context, asset, as_of):
     disagreement describes claims only, never live confirmation. The evidence
     hash is reproducibility only, not authentication.
     """
-    if (account_context not in ('DEMO', 'REAL') or not isinstance(asset, str) or asset not in PERSONAL_FOREX_CANDIDATES or
+    if (type(allow_unknown_research) is not bool or account_context not in (('DEMO', 'REAL', 'UNKNOWN') if allow_unknown_research else ('DEMO', 'REAL')) or not isinstance(asset, str) or asset not in PERSONAL_FOREX_CANDIDATES or
             not isinstance(streams, list) or not 2 <= len(streams) <= 7):
         raise ValueError('invalid comparison scope')
     cutoff = timestamp(as_of)

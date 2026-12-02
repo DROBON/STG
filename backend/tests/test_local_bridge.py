@@ -750,6 +750,51 @@ class TlsIntegrationTests(unittest.TestCase):
         preview['csv_base64'] = 'invalid!'
         self.assertEqual(self.raw_call('POST','/api/dashboard/import-preview',json.dumps(preview),auth)[0],400)
 
+    def test_research_datasets_and_external_https_are_scoped_and_wait_only(self):
+        from backend.research_datasets import ResearchDatasetHistory
+        with self.server.session_lock: self.server.login_attempts.clear()
+        with tempfile.TemporaryDirectory() as directory:
+            self.server.dataset_history = ResearchDatasetHistory(Path(directory)/'datasets.sqlite')
+            self.addCleanup(setattr, self.server, 'dataset_history', None)
+            origin = f'https://127.0.0.1:{self.server.server_port}'
+            auth = {'Origin':origin,'Content-Type':'application/json'}
+            self.assertEqual(self.raw_call('GET','/api/dashboard/candle-datasets?account_context=DEMO')[0],401)
+            self.assertEqual(self.raw_call('POST','/api/dashboard/external-research','{}',auth)[0],403)
+            _, headers, _ = self.login(); auth['Cookie'] = headers['Set-Cookie'].split(';',1)[0]
+            session = auth['Cookie'].split('=',1)[1]
+            def remove_test_session():
+                with self.server.session_lock: self.server.sessions.pop(session, None)
+            self.addCleanup(remove_test_session)
+            data={'csv':'datetime,open,high,low,close\n2026-01-01T00:00:00Z,1,2,.5,1\n',
+                  'asset':'EUR/USD','market_type':'NORMAL','period_seconds':60,'account_context':'DEMO'}
+            status, _, body = self.raw_call('POST','/api/dashboard/strict-market-research',json.dumps(data),auth)
+            self.assertEqual(status,200)
+            research=json.loads(body)['research']; ident=research['dataset_ids'][0]
+            self.assertEqual(research['dataset_history_status'],'RECORDED_OR_EXISTING')
+            code, _, body=self.raw_call('GET','/api/dashboard/candle-datasets?account_context=DEMO',headers={'Cookie':auth['Cookie']})
+            self.assertEqual(code,200); self.assertEqual(json.loads(body)['datasets'][0]['id'],ident)
+            code, _, body=self.raw_call('GET','/api/dashboard/candle-datasets?account_context=REAL',headers={'Cookie':auth['Cookie']})
+            self.assertEqual(json.loads(body)['datasets'],[])
+            replay={'id':ident,'account_context':'REAL'}
+            self.assertEqual(self.raw_call('POST','/api/dashboard/candle-dataset-replay',json.dumps(replay),auth)[0],400)
+            replay['account_context']='DEMO'
+            code, _, body=self.raw_call('POST','/api/dashboard/candle-dataset-replay',json.dumps(replay),auth)
+            self.assertEqual(code,200); self.assertEqual(json.loads(body)['research']['signal'],'BLOCK')
+            compare={'left':ident,'right':ident,'account_context':'DEMO'}
+            code, _, body=self.raw_call('POST','/api/dashboard/candle-dataset-compare',json.dumps(compare),auth)
+            self.assertEqual((code,json.loads(body)['comparison']['overlap']),(200,1))
+            def external(pair,market,interval,now):
+                return {'source':'Twelve Data','pair':pair,'market_type':'NORMAL','broker_compatible':False,
+                        'candles':[{'timestamp':int(now//60)*60-60,'open':1,'high':2,'low':.5,'close':1}]}
+            with patch('backend.market_data.fetch_twelve_data',side_effect=external):
+                code, _, body=self.raw_call('POST','/api/dashboard/external-research',json.dumps({'asset':'EUR/USD','period_seconds':60}),auth)
+            result=json.loads(body); self.assertEqual(code,200)
+            self.assertEqual((result['research']['source_status'],result['research']['account_context'],result['research']['signal']),('EXTERNAL_PROVIDER_UNVERIFIED','UNKNOWN','BLOCK'))
+            self.assertEqual(result['research']['dataset_history_status'],'RECORDED_OR_EXISTING')
+            self.assertEqual(self.server.state.status()['signal'],'WAIT')
+            self.assertEqual(self.raw_call('POST','/api/dashboard/external-research',json.dumps({'asset':'EUR/USD','period_seconds':60,'key':'secret'}),auth)[0],400)
+            self.assertEqual(self.raw_call('POST','/api/dashboard/candle-dataset-replay',json.dumps(replay),{**auth,'Origin':'https://evil.example'})[0],403)
+
     def test_chart_shapes_via_authenticated_replay_do_not_authorize_live_signal(self):
         from backend.tests.test_candle_intelligence import row, csv_rows
         _, headers, _ = self.login()
