@@ -78,6 +78,43 @@ class ScreenBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 2, self.now + 1, estimate=invalid), self.now + 1)
         self.assertEqual(self.s.status(self.now + 1)['screen_diagnostic']['status'], 'UNAVAILABLE')
 
+    def test_opt_in_timeframe_ocr_claim_never_becomes_verified_or_retained(self):
+        lease = start(self.s, self.now)
+        result = self.s.screen_frame(frame(lease, 1, self.now, timeframe_seconds=300), self.now)
+        self.assertTrue(result['screen_diagnostic']['timeframe_processed'])
+        self.assertEqual(result['screen_diagnostic']['timeframe'], 'UNKNOWN')
+        gate = next(g for g in result['gate_evaluation']['gates'] if g['id'] == 'TIMEFRAME_VERIFIED')
+        self.assertEqual((gate['status'], gate['evidence_source']), ('UNKNOWN', 'OCR_ESTIMATE'))
+        self.assertEqual(gate['provenance']['status'], 'CLIENT_CLAIM')
+        self.assertNotIn('timeframe_seconds', self.s.screen_lease['frame'])
+        self.assertIsNone(self.s.screen_lease['tracker'].period)
+        later = next(g for g in self.s.status(self.now)['gate_evaluation']['gates'] if g['id'] == 'TIMEFRAME_VERIFIED')
+        self.assertIsNone(later['provenance'])
+        with self.assertRaises(ValueError):
+            self.s.screen_frame(frame(lease, 2, self.now + 1, timeframe_seconds=True), self.now + 1)
+        self.assertEqual(self.s.status(self.now + 1)['screen_diagnostic']['status'], 'UNAVAILABLE')
+
+    def test_timeframe_claim_schema_and_market_switch_fail_closed(self):
+        for value in (None, True, 301, -1, '300', [300]):
+            with self.subTest(value=value):
+                state = State(); state.update(event(self.now), self.now)
+                lease = start(state, self.now)
+                with self.assertRaises(ValueError):
+                    state.screen_frame(frame(lease, 1, self.now, timeframe_seconds=value), self.now)
+                self.assertEqual(state.status(self.now)['screen_diagnostic']['status'], 'UNAVAILABLE')
+        lease = start(self.s, self.now)
+        with self.assertRaises(ValueError):
+            self.s.screen_frame(frame(lease, 1, self.now, geometry_status='MISSING', candidates=0, timeframe_seconds=300), self.now)
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now, timeframe_seconds=300), self.now)
+        self.s.update(event(self.now + 1, market='OTC'), self.now + 1)
+        with self.assertRaises(ValueError):
+            self.s.screen_frame(frame(lease, 2, self.now + 1, timeframe_seconds=300), self.now + 1)
+        new = self.s.status(self.now + 1)
+        self.assertEqual(new['detection']['market_type'], 'OTC')
+        self.assertIsNone(next(g for g in new['gate_evaluation']['gates'] if g['id'] == 'TIMEFRAME_VERIFIED')['provenance'])
+        self.assertEqual(new['signal'], 'WAIT')
+
     def test_diagnostic_rescan_rechecks_all_gates_atomically_and_consumes_ticket(self):
         lease = start(self.s, self.now)
         self.s.screen_frame(frame(lease, 1, self.now), self.now)

@@ -334,7 +334,7 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 200)
         frame = {'lease':lease['lease'], 'frame_id':1, 'observed_at_ms':int(time.time() * 1000),
                  'geometry_status':'PARTIAL', 'candidates':1, 'ocr_status':'OCR_ESTIMATE',
-                 'estimate':{'open':'1.125', 'high':'1.200', 'low':'1.000', 'close':'1.175'}}
+                 'estimate':{'open':'1.125', 'high':'1.200', 'low':'1.000', 'close':'1.175'}, 'timeframe_seconds':300}
         status, response = self.call('POST', '/api/screen/frame', frame)
         self.assertEqual(status, 200)
         self.assertEqual(response['status']['signal'], 'WAIT')
@@ -342,6 +342,9 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(next(g for g in response['status']['gate_evaluation']['gates'] if g['id'] == 'SCREEN_CURRENT')['status'], 'UNKNOWN')
         candle_gate = next(g for g in response['status']['gate_evaluation']['gates'] if g['id'] == 'CANDLE_INTEGRITY')
         self.assertEqual(candle_gate['status'], 'UNKNOWN'); self.assertEqual(candle_gate['evidence_source'], 'SCREEN_ESTIMATED')
+        tf_gate = next(g for g in response['status']['gate_evaluation']['gates'] if g['id'] == 'TIMEFRAME_VERIFIED')
+        self.assertEqual((tf_gate['status'], tf_gate['evidence_source']), ('UNKNOWN', 'OCR_ESTIMATE'))
+        self.assertEqual(tf_gate['provenance']['status'], 'CLIENT_CLAIM')
         self.assertNotIn('1.125', json.dumps(response))
         self.assertEqual(self.call('POST', '/api/screen/frame', frame)[0], 400)
         self.assertEqual(self.call('POST', '/api/screen/stop', {'lease':lease['lease']})[0], 200)

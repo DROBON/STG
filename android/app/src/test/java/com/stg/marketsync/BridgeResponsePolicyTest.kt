@@ -34,6 +34,13 @@ class BridgeResponsePolicyTest {
         assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 129, "OCR_ESTIMATE"))
         assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 4, "VERIFIED"))
     }
+    @Test fun timeframeClaimsAreBoundedAndRequirePartialFrame() {
+        assertTrue(BridgeResponsePolicy.screenTimeframeAllowed(null, "INVALID"))
+        assertTrue(BridgeResponsePolicy.screenTimeframeAllowed(300, "PARTIAL"))
+        assertFalse(BridgeResponsePolicy.screenTimeframeAllowed(300, "INVALID"))
+        assertFalse(BridgeResponsePolicy.screenTimeframeAllowed(301, "PARTIAL"))
+        assertFalse(BridgeResponsePolicy.screenTimeframeAllowed(-1, "PARTIAL"))
+    }
     @Test fun rescanResponseNeverAcceptsDirectionalOrMismatchedFrames() {
         assertTrue(BridgeResponsePolicy.screenRescanAllowed("WAIT", "CLIENT_CLAIM", 10, 11, 10, 11))
         assertFalse(BridgeResponsePolicy.screenRescanAllowed("CALL", "CLIENT_CLAIM", 10, 11, 10, 11))

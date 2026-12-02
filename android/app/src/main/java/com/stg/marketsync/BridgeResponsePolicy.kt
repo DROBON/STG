@@ -24,6 +24,9 @@ object BridgeResponsePolicy {
             high >= open && high >= low && high >= close && low <= open && low <= close
         } catch (_: Exception) { false }
     }
+    fun screenTimeframeAllowed(seconds: Int?, geometry: String): Boolean =
+        seconds == null || (geometry == "PARTIAL" && seconds in setOf(60, 180, 300, 900, 1800, 3600))
+
     fun screenRescanAllowed(state: String?, classification: String?, baseline: Long, frame: Long,
                             expectedBaseline: Long, expectedFrame: Long): Boolean =
         state == "WAIT" && classification == "CLIENT_CLAIM" && baseline > 0 && frame > baseline &&

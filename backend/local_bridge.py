@@ -167,7 +167,12 @@ class State:
                     raise ValueError('invalid screen estimate')
             except (ValueError, TypeError, KeyError, ArithmeticError):
                 invalid_estimate = True
-        if (not isinstance(request, dict) or set(request) not in (keys, keys | {'estimate'}) or invalid_estimate or
+        has_timeframe = isinstance(request, dict) and 'timeframe_seconds' in request
+        timeframe = request.get('timeframe_seconds') if has_timeframe else None
+        invalid_timeframe = has_timeframe and (type(timeframe) is not int or timeframe not in (60, 180, 300, 900, 1800, 3600) or
+                                                request.get('geometry_status') != 'PARTIAL')
+        if (not isinstance(request, dict) or not keys <= set(request) <= keys | {'estimate', 'timeframe_seconds'} or
+                invalid_estimate or invalid_timeframe or
                 not isinstance(request['lease'], str) or re.fullmatch(r'[0-9a-f]{32}', request['lease']) is None or
                 type(request['frame_id']) is not int or not 1 <= request['frame_id'] <= 2**53 or
                 type(request['observed_at_ms']) is not int or not 0 < request['observed_at_ms'] <= 2**53 or
@@ -204,7 +209,8 @@ class State:
             lease['frame'] = {'frame_id':request['frame_id'], 'observed_at':observed_at, 'acquired_at':now,
                               'expires_at':min(observed_at + 6, lease['expires_at']),
                               'geometry_status':request['geometry_status'], 'candidates':request['candidates'],
-                              'ocr_status':request['ocr_status'], 'estimate_processed':estimate is not None}
+                              'ocr_status':request['ocr_status'], 'estimate_processed':estimate is not None,
+                              'timeframe_processed':has_timeframe}
             # The unanchored tracker retains only watermarks, never prices; no
             # candle identity, interval or closure is invented from frame time.
             tracker_evidence = None
@@ -218,7 +224,7 @@ class State:
                     self.screen_lease = None
                     raise ValueError('invalid screen estimate')
             # Evidence and OHLC are evaluated for this response only.
-            return self._status(now, tracker_evidence=tracker_evidence)
+            return self._status(now, tracker_evidence=tracker_evidence, timeframe_claim=timeframe)
 
     def start_screen_rescan(self, request, now=None):
         """Start a revocable, diagnostic-only fresh-frame recheck; never authorize signals."""
@@ -306,7 +312,7 @@ class State:
         with self.lock:
             return self._status(time.time() if now is None else now)
 
-    def _status(self, now, tracker_evidence=None):
+    def _status(self, now, tracker_evidence=None, timeframe_claim=None):
         event = self.event
         fresh = bool(event and -5 <= now - event['timestamp'] <= TTL)
         asset = event['asset'] if fresh else ''
@@ -325,7 +331,8 @@ class State:
             lease['frame'] = None  # Expired data cannot reappear after a clock change.
         screen = lease['frame'] if lease and lease['frame'] and 0 <= now - lease['frame']['observed_at'] <= 6 else None
         gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision,
-                                                    screen_claim=screen, tracker_evidence=tracker_evidence if screen else None)
+                                                    screen_claim=screen, tracker_evidence=tracker_evidence if screen else None,
+                                                    timeframe_claim=timeframe_claim if screen else None)
         lifecycle = self.decisions.update(now=now, generation=self.generation, revision=self.observation_revision,
                                           asset=asset, market_type=kind, claimed_at=event['timestamp'] if event else now,
                                           provenance_status=gate_report['provenance_status'])

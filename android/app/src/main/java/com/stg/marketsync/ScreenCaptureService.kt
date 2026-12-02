@@ -46,6 +46,7 @@ class ScreenCaptureService : Service() {
     private var allowOtc = false
     private var sendDiagnostics = false
     private var sendEstimate = false
+    private var sendTimeframe = false
     private var lastDiagnosticSent = 0L // Main thread; metadata transport is separately opted in.
     private var lastDiagnosticStatus = ""
     private var ocrCrop: FloatArray? = null
@@ -145,6 +146,7 @@ class ScreenCaptureService : Service() {
             allowOtc = intent.getBooleanExtra("allow_otc", false)
             sendDiagnostics = intent.getBooleanExtra("send_diagnostics", false)
             sendEstimate = intent.getBooleanExtra("send_estimate", false)
+            sendTimeframe = intent.getBooleanExtra("send_timeframe", false)
             require(!sendEstimate || (sendDiagnostics && intent.getStringArrayExtra("scale") != null))
             if (sendDiagnostics) {
                 val connection = BridgeConfig.connection(this) ?: error("Local bridge unavailable")
@@ -164,6 +166,7 @@ class ScreenCaptureService : Service() {
             timeframeCrop = readCrop("timeframe_crop")
             require((headerCrop == null && timeframeCrop == null) ||
                 (ocrCrop != null && headerCrop != null && timeframeCrop != null))
+            require(!sendTimeframe || (sendDiagnostics && headerCrop != null && timeframeCrop != null && ocrCrop != null))
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealMetrics(metrics)
@@ -238,6 +241,7 @@ class ScreenCaptureService : Service() {
                     var ocrText = if (ocrCrop == null) "OCR disabled" else "OCR not sampled on this frame"
                     var contextText = if (headerCrop == null) "Market/timeframe OCR disabled" else "Market/timeframe OCR not sampled on this frame"
                     var contextConflict = false
+                    var timeframeClaim: Int? = null
                     var ocrResult: OcrProvider.Result? = null
                     val result = try {
                         val area = ocrCrop
@@ -263,10 +267,16 @@ class ScreenCaptureService : Service() {
                             val headerRegion = headerCrop; val timeframeRegion = timeframeCrop
                             if (!ocrFailed && headerRegion != null && timeframeRegion != null) {
                                 try {
-                                    val header = recognizeContextRegion(pixels, w, h, headerRegion, "header", currentFrameId, observedAt)
-                                    val timeframe = recognizeContextRegion(pixels, w, h, timeframeRegion, "timeframe", currentFrameId, observedAt)
+                                    val header = recognizeContextRegion(plane, width, height, headerRegion, "header", currentFrameId, observedAt)
+                                    val timeframe = recognizeContextRegion(plane, width, height, timeframeRegion, "timeframe", currentFrameId, observedAt)
                                     if (header.status == "OCR_FAILED" || timeframe.status == "OCR_FAILED") ocrFailed = true
                                     contextConflict = OcrFieldParser.conflictsWithHeader(header.text, observed.pair, observed.type)
+                                    val candidate = header.text?.let { MarketHeaderParser.parse(it) }
+                                    if (sendTimeframe && !ocrFailed && candidate != null && candidate.pair == observed.pair && candidate.type == observed.type &&
+                                        timeframe.status == "OCR_ESTIMATE") {
+                                        timeframeClaim = timeframe.text?.removeSuffix("m")?.toIntOrNull()?.times(60)
+                                            ?.takeIf { BridgeResponsePolicy.screenTimeframeAllowed(it, "PARTIAL") }
+                                    }
                                     contextText = when {
                                         contextConflict -> "OCR/accessibility market conflict; frame discarded."
                                         else -> "OCR market=${header.text ?: "UNKNOWN"}, timeframe=${timeframe.text ?: "UNKNOWN"}; unverified, no candle timestamp or closure."
@@ -313,14 +323,15 @@ class ScreenCaptureService : Service() {
                         "OCR/accessibility market conflict; frame and estimate discarded. Both sources are unverified. WAIT.", observedAt, 0, currentFrameId, metadataOcr)
                     else ScreenObservationState.Snapshot(result.status,
                         "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. $contextText. Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
-                    main.post { publishFrame(market, rev, now, snapshot, estimatePayload) }
+                    val claimedPeriod = if (snapshot.status == "PARTIAL") timeframeClaim else null
+                    main.post { publishFrame(market, rev, now, snapshot, estimatePayload, claimedPeriod) }
                 }
             } catch (_: Exception) { main.post { if (active && generation == rev) fail("INTERRUPTED", "Frame processing failed") } }
         }, workerHandler)
         return r
     }
     /** Worker-only. Each typed region is bounded and cleared; no raw OCR text is retained or sent. */
-    private fun recognizeContextRegion(pixels: IntArray, width: Int, height: Int, area: FloatArray,
+    private fun recognizeContextRegion(plane: android.media.Image.Plane, width: Int, height: Int, area: FloatArray,
                                        field: String, frameId: Long, observedAt: Long): OcrProvider.Result {
         val left = (area[0] * width).toInt().coerceIn(0, width - 1)
         val top = (area[1] * height).toInt().coerceIn(0, height - 1)
@@ -331,7 +342,12 @@ class ScreenCaptureService : Service() {
             return OcrProvider.Result("OCR_FAILED", frameId, observedAt, reason = "OCR region too large")
         val region = IntArray(w * h)
         try {
-            for (y in 0 until h) System.arraycopy(pixels, (top + y) * width + left, region, y * w, w)
+            val buffer = plane.buffer
+            for (y in 0 until h) for (x in 0 until w) {
+                val pos = (top + y) * plane.rowStride + (left + x) * plane.pixelStride
+                region[y * w + x] = ((buffer.get(pos).toInt() and 255) shl 16) or
+                    ((buffer.get(pos + 1).toInt() and 255) shl 8) or (buffer.get(pos + 2).toInt() and 255)
+            }
             val provider = ocr ?: LocalTextOcr(applicationContext).also { ocr = it }
             return provider.recognizeField(region, w, h, frameId, observedAt, field)
         } finally { region.fill(0) }
@@ -340,7 +356,7 @@ class ScreenCaptureService : Service() {
     /** Runs on main. The market revision check and in-memory UI state commit share one lock. */
     private fun publishFrame(market: VersionedState.Capture<MarketState.Snapshot>, rev: Int,
                              acquiredAt: Long, snapshot: ScreenObservationState.Snapshot,
-                             estimate: Map<String, String>? = null) {
+                             estimate: Map<String, String>? = null, timeframeSeconds: Int? = null) {
         val enabled = BridgeConfig.enabled(this)
         var published = false
         MarketState.ifCurrent(market) { latest ->
@@ -353,10 +369,10 @@ class ScreenCaptureService : Service() {
             }
         }
         if (published && sendDiagnostics && snapshot.frameId > 0 &&
-            (estimate != null || snapshot.status != lastDiagnosticStatus || acquiredAt - lastDiagnosticSent >= 4000L)) {
+            (estimate != null || timeframeSeconds != null || snapshot.status != lastDiagnosticStatus || acquiredAt - lastDiagnosticSent >= 4000L)) {
             lastDiagnosticSent = acquiredAt; lastDiagnosticStatus = snapshot.status
             BackendBridge.submitScreenDiagnostics(this, market, snapshot.frameId, snapshot.observedAt,
-                snapshot.status, snapshot.candidates, snapshot.ocrStatus, estimate) { message ->
+                snapshot.status, snapshot.candidates, snapshot.ocrStatus, estimate, timeframeSeconds) { message ->
                 main.post {
                     if (active && !paused && generation == rev && ScreenObservationState.current.frameId == snapshot.frameId) {
                         MarketState.ifCurrent(market) { ScreenObservationState.set(snapshot.copy(detail = snapshot.detail + " " + message)) }
