@@ -1,5 +1,15 @@
 # Candle engine test matrix
 
+## Candidate-series sprint traceability
+
+| Requirement | Implemented and tests | Limits / remaining |
+|---|---|---|
+| Observation/candidate tracking | Existing bridge → tracker creates bounded visual-slot references and observation tail; tests cover continuity, coalescing, reset, maximum size, scope/OTC switch and no stored estimate | Count/segment are unverified client claims; slots are not candles, chronology or closure; no backend pixels. Android-to-backend fixtures are synthetic, not a device. |
+| Evidence and indicators | Explicit screen evidence matrix blocks validated research; offline CSV technical snapshots carry row refs, claim/source/freshness/timeframe/version; causal/prefix and gap tests | No trusted live candle/time/closure producer, no eligible live indicator inputs, no verified outcome. |
+| Pattern/zone/MTF | Existing imported-data generic range lifecycles, pivot proxies and unverified MTF remain isolated and covered by prior replay/history tests | Pattern-specific causal lifecycle, independently validated zones and live MTF are not complete. No institutional supply/demand claim. |
+| Persistence/dashboard | New default-off separate UNKNOWN-only diagnostic transition history; dedup, restart, concurrent writes, rollback, backup/recovery, auth, OTC and frontend-forgery tests; display labels BLOCK/UNKNOWN | No screen prices/candles persisted; diagnostic history is plaintext, bounded and incomplete, not verified history/audit. Account remains unverified. |
+| Verification | 286 Python tests, four frontend suites; [phone CI](https://github.com/DROBON/STG/actions/runs/46895335596); [Android CI](https://github.com/DROBON/STG/actions/runs/46894580376) 66 Kotlin tests/build/lint/artifact verification | One earlier transient TLS EOF on oversized-body test followed by successful targeted/full runs. No physical device/source/security/performance evidence; K3 and Batch A OPEN. |
+
 ## Integration enforcement sprint coverage
 
 | Stage | Implemented/tested | Limit or remaining work |
