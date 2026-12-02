@@ -1,5 +1,14 @@
 # Candle engine test matrix
 
+## Integration enforcement sprint coverage
+
+| Stage | Implemented/tested | Limit or remaining work |
+|---|---|---|
+| Android to loopback | Existing consented capture/guard attaches optional segment, frame, generation, monotonic time and count; bounded contract and same-frame response policy, synthetic Kotlin tests and [Android CI](https://github.com/DROBON/STG/actions/runs/46890090650) | No actual device scheduling, privacy or broker verification; no image/geometry coordinates sent. |
+| Bridge to tracker | Synthetic Android-format State and actual HTTPS fixtures, malformed/replayed/stale frames, context and OTC switches, queue gaps, restart, rescan cancellation; 275 Python tests and [phone CI](https://github.com/DROBON/STG/actions/runs/46890090721) | Claims only; no independent geometry/candle validation; matching cannot prove identity or closure. |
+| Eligibility, research, history, UI | Screen handler gates response-only unconfirmed shapes, blocks indicators/pattern lifecycle/zones/MTF/history, HTTP test verifies research history writers not called, dashboard tests render actual synthetic backend response and reject forgery | No validated live series, pattern-specific causal live lifecycle, indicator/zone/MTF execution or scoped opt-in screen diagnostic persistence. Existing historical research is a separate import path, not verified live data. |
+| Safety and external | WAIT/BLOCK, 28 gates, normal-only screen lease, no live account assignment or persisted prices | Genuine K3, authorized source, independent account identity, physical device, performance and independent security review remain open. |
+
 ## Latest geometry continuity coverage
 
 | Area | Evidence | Remaining |
