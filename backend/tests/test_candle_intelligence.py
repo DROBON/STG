@@ -65,6 +65,24 @@ class CandleIntelligenceTests(unittest.TestCase):
         self.assertEqual({g['id']:g['status'] for g in normal['cycles'][10]['gates']}['ABNORMAL_RANGE'], 'PASS')
         self.assertEqual(normal['signal'], 'BLOCK')
 
+    def test_next_bar_pattern_followup_is_causal_unverified_and_gap_bounded(self):
+        first = [row(0, '1.2','1.3','.9','1.0'), row(1, '.95','1.4','.9','1.3')]
+        baseline = analyze(first)['cycles']
+        self.assertIn('BULLISH_ENGULFING', [p['name'] for p in baseline[-1]['patterns']])
+        continued = analyze(first + [row(2, '1.3','1.6','1.2','1.5')])
+        self.assertEqual(continued['cycles'][:2], baseline)
+        followup = next(x for x in continued['cycles'][-1]['pattern_followup'] if x['pattern'] == 'BULLISH_ENGULFING')
+        self.assertEqual(followup['state'], 'FOLLOW_THROUGH_SHAPE')
+        self.assertEqual(followup['classification'], 'UNVERIFIED_HEURISTIC')
+        self.assertFalse(followup['directional_signal']); self.assertEqual(continued['signal'], 'BLOCK')
+        opposing = analyze(first + [row(2, '1.0','1.1','.7','.8')])
+        self.assertEqual(next(x for x in opposing['cycles'][-1]['pattern_followup'] if x['pattern'] == 'BULLISH_ENGULFING')['state'], 'OPPOSING_CROSS_SHAPE')
+        unresolved = analyze(first + [row(2, '1.1','1.3','1.0','1.2')])
+        self.assertEqual(next(x for x in unresolved['cycles'][-1]['pattern_followup'] if x['pattern'] == 'BULLISH_ENGULFING')['state'], 'UNRESOLVED')
+        gap = analyze(first + [row(3, '1.3','1.6','1.2','1.5')])
+        self.assertEqual(gap['cycles'][-1]['pattern_followup'], [])
+        self.assertEqual(gap['signal'], 'BLOCK')
+
     def test_pattern_boundaries_and_no_direction_from_shapes(self):
         cases = [
             ([row(0,'1','1.1','0.4','1.02')], 'HAMMER_OR_BULLISH_PIN_SHAPE'),

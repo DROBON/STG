@@ -50,6 +50,23 @@ class DualResearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'OTC_MARKET_BLOCKED'):
             analyze_csv(dataset(), 'EUR/USD', 'OTC', 60, '2026-01-02T00:00:00Z')
 
+    def test_pattern_followup_keeps_market_replays_isolated_and_blocked(self):
+        rows = ('datetime,open,high,low,close\n'
+                '2026-01-01T00:00:00Z,1.2,1.3,.9,1.0\n'
+                '2026-01-01T00:01:00Z,.95,1.4,.9,1.3\n'
+                '2026-01-01T00:02:00Z,1.3,1.6,1.2,1.5\n')
+        real = run(rows, 'NORMAL'); otc = run(rows, 'OTC')
+        for result, expected in ((real, 'REAL_RESEARCH'), (otc, 'OTC_RESEARCH')):
+            self.assertEqual(result['engine_id'], expected)
+            followup = next(x for x in result['cycles'][-1]['pattern_followup'] if x['pattern'] == 'BULLISH_ENGULFING')
+            self.assertEqual(followup['state'], 'FOLLOW_THROUGH_SHAPE')
+            self.assertFalse(followup['directional_signal'])
+            self.assertEqual(result['calibration_status'], 'NOT_CALIBRATED')
+            self.assertEqual(result['signal'], 'BLOCK')
+        real['cycles'][-1]['pattern_followup'].clear()
+        self.assertNotEqual(otc['cycles'][-1]['pattern_followup'], [])
+        self.assertNotEqual(run(rows, 'NORMAL')['cycles'][-1]['pattern_followup'], [])
+
     def test_mismatch_and_unknown_do_not_enter_either_engine(self):
         mismatch = run(dataset(kind='NORMAL'), 'OTC')
         self.assertEqual(mismatch['counts']['INVALID'], 5)

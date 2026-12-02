@@ -357,6 +357,40 @@ def patterns(current, previous):
     return found
 
 
+def pattern_followup(previous, current, previous_patterns):
+    """Describe next-bar crossings of a prior shape's range; never verify or signal.
+
+    The rule uses only the immediately previous and current candle. It does not
+    revise the previous record, predict outcomes, or treat unverified imported
+    closure as broker-confirmed. Direction-neutral/ambiguous shapes are omitted.
+    """
+    sides = {
+        'BULLISH_ENGULFING':'UP', 'BEARISH_ENGULFING':'DOWN',
+        'BULLISH_HARAMI_SHAPE':'UP', 'BEARISH_HARAMI_SHAPE':'DOWN',
+        'PIERCING_LINE':'UP', 'DARK_CLOUD_COVER':'DOWN',
+        'BULLISH_KICKER_SHAPE':'UP', 'BEARISH_KICKER_SHAPE':'DOWN',
+        'MORNING_STAR_SHAPE':'UP', 'EVENING_STAR_SHAPE':'DOWN',
+        'MORNING_DOJI_STAR_SHAPE':'UP', 'EVENING_DOJI_STAR_SHAPE':'DOWN',
+        'THREE_INSIDE_UP_SHAPE':'UP', 'THREE_INSIDE_DOWN_SHAPE':'DOWN',
+        'THREE_OUTSIDE_UP_SHAPE':'UP', 'THREE_OUTSIDE_DOWN_SHAPE':'DOWN',
+        'THREE_WHITE_SOLDIERS_SHAPE':'UP', 'THREE_BLACK_CROWS_SHAPE':'DOWN',
+        'RISING_THREE_METHODS_SHAPE':'UP', 'FALLING_THREE_METHODS_SHAPE':'DOWN',
+    }
+    crossed = 'UP' if current['c'] > previous['h'] else 'DOWN' if current['c'] < previous['l'] else None
+    observations = []
+    for item in previous_patterns:
+        side = sides.get(item['name'])
+        if side is None:
+            continue
+        state = ('UNRESOLVED' if crossed is None else
+                 'FOLLOW_THROUGH_SHAPE' if crossed == side else 'OPPOSING_CROSS_SHAPE')
+        observations.append({'pattern':item['name'], 'state':state, 'classification':'UNVERIFIED_HEURISTIC',
+                             'source_candle':previous['t'].isoformat(), 'observed_at':current['t'].isoformat(),
+                             'rule':'next close strictly above prior high or below prior low',
+                             'directional_signal':False})
+    return observations
+
+
 def sequence(candles):
     out = {}
     for n in (2, 3, 5, 10, 20, 30):
@@ -530,6 +564,7 @@ def _analyze_csv(csv_text, asset, market_type, period, as_of=None, *, allow_otc_
                 continue
             details = micro(candle, history)
             detected = patterns(candle, history)
+            followup = pattern_followup(history[-1], candle, patterns(history[-1], history[:-1])) if history else []
             prior_swings = list(swings)
             history.append(candle)
             if len(history) >= 5:
@@ -540,7 +575,7 @@ def _analyze_csv(csv_text, asset, market_type, period, as_of=None, *, allow_otc_
                                        'confirmed_at':t.isoformat(), 'confirmation_delay_bars':2})
             records.append({'row': index, 'timestamp': t.isoformat(), 'cycle': 'ANALYZED', 'decision': 'BLOCK',
                             'reason': 'MARKET_NOT_VERIFIED', 'microstructure': details, 'patterns': detected,
-                            'sequence': sequence(history), 'confirmed_swings': swings[-6:],
+                            'pattern_followup': followup, 'sequence': sequence(history), 'confirmed_swings': swings[-6:],
                             'context': structure_context(history, swings),
                             'causal_context': causal_price_context(history, prior_swings),
                             'critical_gate_inventory': historical_gates(sequence_compromised=sequence_compromised),
