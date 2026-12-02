@@ -66,6 +66,13 @@ print(json.dumps(s.status(n+0.003)))`], {cwd:__dirname + '/..', encoding:'utf8'}
   assert.match(elements['screen-pipeline'].textContent, /2 visual-slot claims, 2 observations; market chronology UNKNOWN/);
   assert.match(elements['screen-pipeline'].textContent, /candle time\/closure UNKNOWN.*feed freshness UNKNOWN/);
   assert.match(elements['screen-pipeline'].textContent, /indicators\/zones BLOCK: no validated closed series.*MTF BLOCK/);
+  assert.match(elements['screen-pipeline'].textContent, /visual claim only; validated\/independent\/closed\/research-eligible candle BLOCK/);
+  assert.equal(elements.signal.textContent, 'WAIT');
+  next = response({...live, screen_diagnostic:{...live.screen_diagnostic,
+    research_eligibility:{...live.screen_diagnostic.research_eligibility,
+      evidence_stages:{...live.screen_diagnostic.research_eligibility.evidence_stages, closed_candle:'PASS'}}}});
+  interval(); await tick();
+  assert.match(elements['screen-pipeline'].textContent, /candle evidence stages UNKNOWN/);
   assert.equal(elements.signal.textContent, 'WAIT');
   next = response({...live, screen_diagnostic:{...live.screen_diagnostic,
     geometry_tracking:{...live.screen_diagnostic.geometry_tracking, frame_id:2, identity:'VERIFIED'},

@@ -1,5 +1,11 @@
 # Advanced Candle Intelligence — resumable checkpoint
 
+## Batch A remaining-blockers sprint — in progress
+
+Started from clean `158ad47c1d34cb87e683bf414ee40461a875142f` on `arena/aeab445c-stg`, matching the remote. Added optional separately consented local multi-label axis consistency and conservative reset/rebaseline diagnostics; axis-based price mapping remains BLOCK, and manual estimate cannot be combined with this mode. The existing live eligibility boundary now reports explicit unverified/blocked evidence stages; synthetic final-rescan gate checks bind the envelope candle reference. These changes do not establish trusted scale, identity, time, closure, eligible live research or genuine K3. See the [inventory](docs/batch-a-consolidated-inventory.md) and [device/source protocol](docs/batch-a-verification-protocol.md).
+
+Local regression: 293 Python tests, all four frontend suites, Python compilation, JavaScript/shell syntax and diff checks passed. No local JDK, Kotlin compiler, Android SDK or adb; push-triggered Android and phone CI must be checked. No physical device, independently authorized source, forward-performance evidence or independent security review is assumed. Batch A remains OPEN, WAIT/BLOCK and CALL/PUT disabled.
+
 ## Batch A consolidated continuation — OPEN
 
 Started from clean `53cdbaf9220cfe14ee45c34be7a5692ec4d7b0bf`, branch `arena/aeab445c-stg`, matching remote. Added [current evidence inventory](docs/batch-a-consolidated-inventory.md), corrected architecture/privacy/device artifact descriptions, and implemented separate response-only causal directional hypotheses for 20 existing imported candle-shape names. Formation ranges cover the actual two, three or five contiguous bars; follow-through, retest, invalidation and expiry remain unverified shared heuristics, not validated pattern-specific confirmation. Scope claims, prefix hashes and row references do not authenticate source, time or closure. Existing generic immutable pattern history is unchanged and does not persist the new hypotheses. Replay UI shows only bounded, scope-checked BLOCK/unconfirmed results. No live signal or persistence path is added.

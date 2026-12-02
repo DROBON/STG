@@ -90,6 +90,22 @@ class GateEvaluationTests(unittest.TestCase):
         report = evaluate_gates({'CANDLE_INTEGRITY':ev}, 1000, POLICY)
         self.assertEqual(next(g for g in report['gates'] if g['id'] == 'CANDLE_INTEGRITY')['status'], 'UNKNOWN')
 
+    def test_final_checks_require_bound_candle_and_fresh_frame(self):
+        for name in ('FINAL_RESCAN', 'FINAL_PRICE_CANDLE_REVALIDATION'):
+            values = CASES[name][0]
+            frame = values.get('rescan_frame', 7)
+            for candle_ref in (None, 'other'):
+                item = Evidence(values, 999, 'VERIFIED', 'SYNTHETIC_TEST', frame, candle_ref)
+                report = evaluate_gates({name:item}, 1000, POLICY)
+                self.assertEqual(next(g for g in report['gates'] if g['id'] == name)['status'], 'UNKNOWN')
+                self.assertEqual(report['decision'], 'WAIT')
+            self.assertEqual(result(name, values, at=984)['status'], 'UNKNOWN')
+        rescan = CASES['FINAL_RESCAN'][0]
+        for changes in ({'analysis_frame':3}, {'rescan_frame':1}, {'time':994},
+                        {'rescan_period':300}, {'rescan_candle_id':'other'},
+                        {'rescan_scale_id':'other'}, {'ocr_rechecked':False}, {'candle_rechecked':False}):
+            self.assertNotEqual(result('FINAL_RESCAN', {**rescan, **changes})['status'], 'PASS')
+
     def test_na_requires_verified_normal_and_still_blocks(self):
         v = {'market_type':'NORMAL'}
         self.assertEqual(result('OTC_CALIBRATION', v)['status'], 'NOT_APPLICABLE')

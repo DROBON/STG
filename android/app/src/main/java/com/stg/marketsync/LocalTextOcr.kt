@@ -64,5 +64,29 @@ class LocalTextOcr(context: Context) : OcrProvider, AutoCloseable {
             return OcrProvider.Result("OCR_FAILED", frameId, observedAtMs, reason = "Local OCR unavailable or timed out")
         }
     }
+    /** Separately selected axis crop. All lines must be valid; no OCR text is logged or sent. */
+    fun recognizeAxis(pixels: IntArray, width: Int, height: Int, frameId: Long, observedAtMs: Long): AxisScaleEvidence.Reading? {
+        if (width !in 1..1024 || height !in 1..1024 || width.toLong() * height > 500000 || pixels.size != width * height) return null
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        var callbackOwnsBitmap = false
+        try {
+            for (i in pixels.indices) pixels[i] = pixels[i] or -0x1000000
+            bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+            val task = recognizer.process(InputImage.fromBitmap(bitmap, 0))
+            task.addOnCompleteListener(java.util.concurrent.Executor { it.run() }) { bitmap.recycle() }
+            callbackOwnsBitmap = true
+            val lines = Tasks.await(task, 4, TimeUnit.SECONDS).textBlocks.flatMap { it.lines }
+            if (lines.size !in 3..12) return null
+            val labels = lines.map { line ->
+                val box = line.boundingBox ?: return null
+                AxisScaleEvidence.Label(line.text, line.confidence, listOf(box.left, box.top, box.right, box.bottom))
+            }
+            return AxisScaleEvidence.Reading(frameId, observedAtMs, labels)
+        } catch (_: Exception) {
+            return null
+        } finally {
+            if (!callbackOwnsBitmap && !bitmap.isRecycled) bitmap.recycle()
+        }
+    }
     override fun close() = recognizer.close()
 }

@@ -156,6 +156,23 @@ class LiveGeometryIntegration(unittest.TestCase):
         with self.assertRaises(ValueError): self.send(5, timeframe_seconds=300, chart_session=session)
         self.assertIsNone(self.state.screen_lease)
 
+    def test_screen_stages_stay_blocked_and_client_cannot_forge_trust(self):
+        result = self.send(2, estimate={'open':'1.10','high':'1.20','low':'1.00','close':'1.10'})
+        stages = result['screen_diagnostic']['research_eligibility']['evidence_stages']
+        self.assertEqual(stages['visual_observation'], 'CLIENT_CLAIM')
+        self.assertEqual(stages['parsed_candidate'], 'SCHEMA_CHECKED_UNVERIFIED')
+        for name in ('validated_candidate', 'independently_supported_candle', 'closed_candle', 'research_eligible_candle'):
+            self.assertEqual(stages[name], 'BLOCK')
+        for name in ('account_identity', 'instrument_identity', 'timeframe', 'market_time', 'chronology',
+                     'ohlc_provenance', 'closure', 'feed_freshness', 'missing_observations'):
+            self.assertEqual(stages[name], 'UNKNOWN')
+        for forged in ({'verified':True}, {'closure':'CLOSED'}, {'evidence_stages':{'closed_candle':'PASS'}},
+                       {'account_context':'REAL'}, {'market_timestamp':self.t}, {'scale':'VERIFIED'}):
+            state = State(); state.update(event(self.t), self.t); token = lease(state, self.t)
+            with self.assertRaises(ValueError): state.screen_frame(frame(token, 2, self.t+2, **forged), self.t+2)
+            self.assertEqual(state.status(self.t+2)['signal'], 'WAIT')
+            self.assertEqual(state.status(self.t+2)['screen_diagnostic']['status'], 'UNAVAILABLE')
+
     def test_malformed_and_unknown_ocr_never_reach_research(self):
         estimate = {'open':'1.10', 'high':'1.20', 'low':'1.00', 'close':'1.10'}
         with patch('backend.local_bridge.candle_patterns') as shapes:

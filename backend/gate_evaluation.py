@@ -340,7 +340,7 @@ def evaluate_gates(evidence, now, policy):
                                  'MODEL_ANALYSIS_REVISION': 'current_analysis_frame'}.get(gate_id)
                     if frame_key is not None and (item.frame_id is None or item.frame_id != values.get(frame_key)):
                         raise ValueError('frame reference mismatch')
-                    if gate_id == 'FINAL_PRICE_CANDLE_REVALIDATION' and (item.frame_id is None or
+                    if gate_id in ('FINAL_RESCAN', 'FINAL_PRICE_CANDLE_REVALIDATION') and (item.frame_id is None or
                             item.candle_ref is None or item.candle_ref != values.get('rescan_candle_id')):
                         raise ValueError('candle reference mismatch')
                     outcome = RULES[gate_id](values, policy)

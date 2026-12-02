@@ -112,6 +112,12 @@
         eligibility.pattern_lifecycle?.status === 'BLOCK' && eligibility.zones?.status === 'BLOCK' &&
         eligibility.multi_timeframe?.status === 'BLOCK' && eligibility.multi_timeframe?.reason === 'NO_INDEPENDENT_TIMEFRAME_METADATA' &&
         eligibility.history?.status === 'BLOCK' && eligibility.history?.reason === 'UNVERIFIED_SCREEN_OBSERVATION';
+      const stages = blocked && eligibility.evidence_stages;
+      const stageBlocked = stages && stages.visual_observation === 'CLIENT_CLAIM' &&
+        ['UNKNOWN','SCHEMA_CHECKED_UNVERIFIED'].includes(stages.parsed_candidate) &&
+        ['validated_candidate','independently_supported_candle','closed_candle','research_eligible_candle'].every(k => stages[k] === 'BLOCK') &&
+        ['account_identity','instrument_identity','timeframe','market_time','chronology','ohlc_provenance','closure','feed_freshness','missing_observations'].every(k => stages[k] === 'UNKNOWN') &&
+        stages.market_classification === 'UNVERIFIED_CLAIM';
       const series = validScreen && screen.candidate_series;
       const evidence = blocked && eligibility.candidate_validation;
       const validSeries = validGeometry && series && series.status === 'UNANCHORED' && series.classification === 'VISUAL_SLOT_CLAIMS' &&
@@ -134,7 +140,8 @@
         ? `Frame ${screen.frame_id} · ${scopedClaim ? 'chart/timeframe claim unverified' : 'chart/timeframe UNKNOWN'} · candle/scale/closure UNKNOWN · live history BLOCKED` +
           (validGeometry ? ` · geometry: ${geometryReasons[geometry.reason]} (${geometry.delivered_samples} delivered)` : ' · geometry continuity UNKNOWN') +
           (validSeries ? ` · ${series.candidate_count} visual-slot claims, ${series.observation_count} observations; market chronology UNKNOWN · candle time/closure UNKNOWN · scale/OHLC unverified · feed freshness UNKNOWN` : ' · candidate series UNKNOWN') +
-          (blocked ? ' · indicators/zones BLOCK: no validated closed series · MTF BLOCK: timeframe not independently established' : ' · research eligibility UNKNOWN')
+          (blocked ? ' · indicators/zones BLOCK: no validated closed series · MTF BLOCK: timeframe not independently established' : ' · research eligibility UNKNOWN') +
+          (stageBlocked ? ' · visual claim only; validated/independent/closed/research-eligible candle BLOCK · account, market time and feed freshness UNKNOWN' : ' · candle evidence stages UNKNOWN')
         : 'No current observation · WAIT' + (unavailable ? ` · ${unavailable}` :
           (waitOnly && recognized && detection.market_type === 'NORMAL' && screen && screen.classification === 'CLIENT_CLAIM' &&
             Number.isFinite(screen.expires_at) && Date.now() / 1000 > screen.expires_at ? ' · frame stale' : ''));

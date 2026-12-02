@@ -19,6 +19,18 @@ def screen_research_eligibility(frame_id, association, has_estimate, candidate_s
         'source': 'SCREEN_ESTIMATED' if has_estimate else 'GEOMETRY_ONLY',
         'validation': 'UNVERIFIED', 'association': 'CLIENT_CLAIM' if associated else 'UNKNOWN',
         'identity': 'UNKNOWN', 'timeframe': 'UNKNOWN', 'closure': 'UNKNOWN',
+        # These describe the current screen path, not a trust issuer or a future
+        # positive eligibility API. No client field can upgrade any stage.
+        'evidence_stages': {
+            'visual_observation': 'CLIENT_CLAIM',
+            'parsed_candidate': 'SCHEMA_CHECKED_UNVERIFIED' if has_estimate else 'UNKNOWN',
+            'validated_candidate': 'BLOCK', 'independently_supported_candle': 'BLOCK',
+            'closed_candle': 'BLOCK', 'research_eligible_candle': 'BLOCK',
+            'account_identity': 'UNKNOWN', 'instrument_identity': 'UNKNOWN',
+            'market_classification': 'UNVERIFIED_CLAIM', 'timeframe': 'UNKNOWN',
+            'market_time': 'UNKNOWN', 'chronology': 'UNKNOWN', 'ohlc_provenance': 'UNKNOWN',
+            'closure': 'UNKNOWN', 'feed_freshness': 'UNKNOWN', 'missing_observations': 'UNKNOWN',
+        },
         'candidate_validation': {
             'status':'BLOCK', 'reason':'INDEPENDENT_CANDLE_EVIDENCE_UNAVAILABLE',
             'source':'CLIENT_CLAIM', 'identity':'UNKNOWN', 'candle_time':'UNKNOWN',

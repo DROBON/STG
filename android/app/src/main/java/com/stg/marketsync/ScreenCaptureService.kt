@@ -53,6 +53,9 @@ class ScreenCaptureService : Service() {
     private var ocrCrop: FloatArray? = null
     private var headerCrop: FloatArray? = null
     private var timeframeCrop: FloatArray? = null
+    private var axisCrop: FloatArray? = null
+    private var lastAxisTime = 0L // Worker only; axis readings are never reused for prices.
+    private val axisScale = AxisScaleTracker() // In-memory, unverified consistency diagnostics only.
     private var ocr: LocalTextOcr? = null // Worker only.
     private var ocrFailed = false
     private var lastOcrTime = 0L
@@ -69,7 +72,7 @@ class ScreenCaptureService : Service() {
     private var hashGeneration = -1 // Reset change detection after every pause/resume.
     private var hashMarketRevision = -1L
     private val marketListener: (MarketState.Snapshot) -> Unit = {
-        workerHandler.post { diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset() }
+        workerHandler.post { diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); axisScale.reset() }
         if (active && !paused && sendDiagnostics) BackendBridge.invalidateScreenDiagnostics()
         if (active && !paused && ScreenObservationState.current.status in setOf("PARTIAL", "MISSING", "INVALID"))
             ScreenObservationState.set(ScreenObservationState.Snapshot("RESYNC_REQUIRED", "Market observation changed; waiting for a fresh frame"))
@@ -100,7 +103,7 @@ class ScreenCaptureService : Service() {
                     ScreenObservationPolicy.publishedFrameStale(lastPublishedAt, SystemClock.elapsedRealtime())) {
                     generation++; lastPublishedAt = 0L; estimateInputs = null
                     if (sendDiagnostics) BackendBridge.invalidateScreenDiagnostics()
-                    workerHandler.post { diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset() }
+                    workerHandler.post { diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); axisScale.reset() }
                     ScreenObservationState.set(ScreenObservationState.Snapshot("STALE", "No recent published frame; prior observation discarded. Fresh chart, scale and identity required; WAIT."))
                 }
                 if (SystemClock.elapsedRealtime() - lastFrame > 10000) { fail("INTERRUPTED", "No readable frames; permission must be requested again"); return }
@@ -121,7 +124,7 @@ class ScreenCaptureService : Service() {
             PAUSE -> if (active && !paused) {
                 generation++; paused = true; estimateInputs = null
                 BackendBridge.disableScreenDiagnostics()
-                workerHandler.post { diagnosticRescan.reset() }
+                workerHandler.post { diagnosticRescan.reset(); axisScale.reset() }
                 display?.setSurface(null)
                 reader?.setOnImageAvailableListener(null, null); reader?.close(); reader = null
                 ScreenObservationState.set(ScreenObservationState.Snapshot("PAUSED", "No frames acquired; resume or stop"))
@@ -178,6 +181,8 @@ class ScreenCaptureService : Service() {
             ocrCrop = readCrop("ocr_crop")
             headerCrop = readCrop("header_crop")
             timeframeCrop = readCrop("timeframe_crop")
+            axisCrop = readCrop("axis_crop")
+            require(axisCrop == null || (estimateInputs == null && !sendEstimate))
             require((headerCrop == null) == (timeframeCrop == null))
             require(!sendTimeframe || (sendDiagnostics && headerCrop != null && timeframeCrop != null))
             val metrics = DisplayMetrics()
@@ -214,7 +219,7 @@ class ScreenCaptureService : Service() {
                     val locked = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
                     val interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
                     if (locked || !interactive) { main.post { fail("INTERRUPTED", "Screen locked or off") }; return@use }
-                    if (hashGeneration != rev) { frameHealth.reset(); diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); hashGeneration = rev }
+                    if (hashGeneration != rev) { frameHealth.reset(); diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); axisScale.reset(); hashGeneration = rev }
                     // Do not inspect pixels unless the separately enabled accessibility monitor
                     // currently sees the selected package/header with an explicit market label.
                     // This is a safety restriction, not verification of the app or market.
@@ -222,11 +227,11 @@ class ScreenCaptureService : Service() {
                     val observed = market.value
                     if (hashMarketRevision != market.revision) {
                         if (hashMarketRevision >= 0) estimateInputs = null // Any revision could hide an intervening switch.
-                        frameHealth.reset(); diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); hashMarketRevision = market.revision
+                        frameHealth.reset(); diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); axisScale.reset(); hashMarketRevision = market.revision
                     }
                     if (!ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this), observed.detection,
                             observed.type, observed.pair, observed.timestamp, System.currentTimeMillis(), allowOtc)) {
-                        diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); estimateInputs = null
+                        diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); axisScale.reset(); estimateInputs = null
                         main.post { if (active && !paused && generation == rev) {
                             if (sendDiagnostics) BackendBridge.invalidateScreenDiagnostics()
                             ScreenObservationState.set(ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Explicit NORMAL market header not observed or OTC excluded; no pixels inspected."))
@@ -248,7 +253,7 @@ class ScreenCaptureService : Service() {
                         if (x % 32 == 0 && y % 32 == 0) hash = 31 * hash + rgb
                     }
                     if (pixels.all { it == pixels[0] }) {
-                        diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); estimateInputs = null
+                        diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); axisScale.reset(); estimateInputs = null
                         pixels.fill(0)
                         main.post {
                             publishFrame(market, rev, now, ScreenObservationState.Snapshot("BLANK_FRAME", "Uniform selected region; no OCR or candidates", observedAt, 0, currentFrameId, if (ocrCrop == null && headerCrop == null) "DISABLED" else "NOT_SAMPLED"))
@@ -266,7 +271,27 @@ class ScreenCaptureService : Service() {
                     var contextMarket: String? = null
                     var contextPeriod: Int? = null
                     var ocrResult: OcrProvider.Result? = null
+                    var axisSampled = false
+                    var axisReading: AxisScaleEvidence.Reading? = null
+                    var axisBounds: List<Int>? = null
                     val result = try {
+                        val axis = axisCrop
+                        if (axis != null && health.state != "UNCHANGED_UNVERIFIED" && (lastAxisTime == 0L || now - lastAxisTime >= 5000)) {
+                            lastAxisTime = now; axisSampled = true
+                            val al = (axis[0] * w).toInt().coerceIn(0, w - 1); val at = (axis[1] * h).toInt().coerceIn(0, h - 1)
+                            val ar = (axis[2] * w).toInt().coerceIn(al + 1, w); val ab = (axis[3] * h).toInt().coerceIn(at + 1, h)
+                            axisBounds = listOf(al, at, ar, ab)
+                            val aw = ar - al; val ah = ab - at
+                            if (aw <= 1024 && ah <= 1024 && aw.toLong() * ah <= 500000) {
+                                val axisPixels = IntArray(aw * ah)
+                                try {
+                                    for (yy in 0 until ah) System.arraycopy(pixels, (at + yy) * w + al, axisPixels, yy * aw, aw)
+                                    val provider = ocr ?: LocalTextOcr(applicationContext).also { ocr = it }
+                                    axisReading = provider.recognizeAxis(axisPixels, aw, ah, currentFrameId, observedAt)
+                                } catch (_: Exception) { axisReading = null }
+                                finally { axisPixels.fill(0) }
+                            }
+                        }
                         val area = ocrCrop
                         if ((area != null || headerCrop != null) && !ocrFailed && health.state != "UNCHANGED_UNVERIFIED" && (lastOcrTime == 0L || now - lastOcrTime >= 5000)) {
                             lastOcrTime = now
@@ -333,6 +358,19 @@ class ScreenCaptureService : Service() {
                         estimateInputs = null; diagnosticRescan.reset(); chartLayout.reset()
                     }
                     if (sendTimeframe && identity.status == "CLAIM_UNVERIFIED") timeframeClaim = identity.periodSeconds
+                    var axisState = if (axisCrop == null) "DISABLED" else "NOT_SAMPLED"
+                    if (contextConflict || ocrFailed || identityInvalid || layout.state != "STABLE_UNVERIFIED" ||
+                        result.status != "PARTIAL" || health.state == "UNCHANGED_UNVERIFIED") {
+                        axisScale.reset()
+                        if (axisSampled) axisState = "UNKNOWN"
+                    } else if (axisSampled) {
+                        val reading = axisReading; val bounds = axisBounds
+                        val candidate = if (reading != null && bounds != null) AxisScaleEvidence.candidate(
+                            reading, currentFrameId, observedAt, System.currentTimeMillis(), w, h, bounds) else null
+                        axisState = axisScale.observe(currentFrameId, now, candidate)
+                    }
+                    // No OCR axis candidate ever supplies price mapping, verification or a backend claim.
+                    if (axisSampled && axisState in setOf("UNKNOWN", "CHANGED_UNVERIFIED")) diagnosticRescan.reset()
                     val inputs = estimateInputs
                     var estimatePayload: Map<String, String>? = null
                     var estimateNote = "Layout ${layout.state}: ${layout.reason}. "
@@ -352,7 +390,8 @@ class ScreenCaptureService : Service() {
                                 "${estimate.status}: ${estimate.candles.size} candidates; last O=${last.open} H=${last.high} L=${last.low} C=${last.close}. User-claimed linear scale, not verified; candle time/closure UNKNOWN."
                         }
                     }
-                    val recheck = if (ocrCrop == null || ocrFailed || contextConflict || identityInvalid || layout.state != "STABLE_UNVERIFIED" || result.status != "PARTIAL" || health.state == "UNCHANGED_UNVERIFIED") {
+                    val axisUnsafe = axisSampled && axisState in setOf("UNKNOWN", "CHANGED_UNVERIFIED")
+                    val recheck = if (axisUnsafe || ocrCrop == null || ocrFailed || contextConflict || identityInvalid || layout.state != "STABLE_UNVERIFIED" || result.status != "PARTIAL" || health.state == "UNCHANGED_UNVERIFIED") {
                         diagnosticRescan.reset()
                         "WAIT: OCR, candidate geometry or frame freshness unavailable."
                     } else {
@@ -372,8 +411,10 @@ class ScreenCaptureService : Service() {
                         "Chart identity ${identity.status}; scale and prior identity discarded. WAIT.", observedAt, 0, currentFrameId, metadataOcr)
                     else if (layout.state != "STABLE_UNVERIFIED") ScreenObservationState.Snapshot("INVALID",
                         "Layout ${layout.state}: ${layout.reason}. No estimate or candle identity; WAIT.", observedAt, 0, currentFrameId, metadataOcr)
+                    else if (axisUnsafe) ScreenObservationState.Snapshot("INVALID",
+                        "Axis $axisState: ambiguous labels or changed mapping; local baseline discarded. Price mapping BLOCK; WAIT.", observedAt, 0, currentFrameId, metadataOcr)
                     else ScreenObservationState.Snapshot(result.status,
-                        "Frame $currentFrameId · consented screen capture, source unverified · chart crop screen bounds=($l,$t,$rgt,$bot), $w × $h; $geometry; sampled change=${health.state}. Geometry segment ${layout.segmentId ?: "UNKNOWN"}, ${layout.samples} samples, candidate ${layout.candidateState}; no candle identity or closure. $ocrText. $contextText. Chart identity ${identity.status} (never verified). Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
+                        "Frame $currentFrameId · consented screen capture, source unverified · chart crop screen bounds=($l,$t,$rgt,$bot), $w × $h; $geometry; sampled change=${health.state}. Geometry segment ${layout.segmentId ?: "UNKNOWN"}, ${layout.samples} samples, candidate ${layout.candidateState}; no candle identity or closure. $ocrText. $contextText. Axis $axisState; mapping BLOCK. Chart identity ${identity.status} (never verified). Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
                     val claimedPeriod = if (snapshot.status == "PARTIAL") timeframeClaim else null
                     val sessionClaim = if (claimedPeriod != null) identity.sessionId else null
                     val association = if (snapshot.status == "PARTIAL" && layout.segmentId != null && layout.samples >= 2)
@@ -444,7 +485,7 @@ class ScreenCaptureService : Service() {
             }
         }
         if (!published) {
-            workerHandler.post { diagnosticRescan.reset() }
+            workerHandler.post { diagnosticRescan.reset(); axisScale.reset() }
             if (active && !paused && generation == rev)
                 ScreenObservationState.set(ScreenObservationState.Snapshot("RESYNC_REQUIRED", "Market or frame changed; observation discarded"))
         }
@@ -466,7 +507,7 @@ class ScreenCaptureService : Service() {
         reader?.setOnImageAvailableListener(null, null); display?.release(); display = null
         reader?.close(); reader = null
         projection?.unregisterCallback(projectionCallback); projection?.stop(); projection = null
-        workerHandler.post { diagnosticRescan.reset(); ocr?.close(); ocr = null }
+        workerHandler.post { diagnosticRescan.reset(); axisScale.reset(); ocr?.close(); ocr = null }
         worker.quitSafely()
         ScreenObservationState.set(ScreenObservationState.Snapshot(finalStatus, finalDetail))
         super.onDestroy()

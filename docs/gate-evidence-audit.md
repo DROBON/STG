@@ -2,6 +2,8 @@
 
 The existing gate inventory and rules are retained. This is an audit of the **live WAIT-only bridge**, not a claim that any producer is trusted. `LiveEvidenceLedger.evaluate` is the integration point. Header, OCR and screen entries are CLIENT_CLAIM/UNVERIFIED; they lack independent identity and cannot yield a verified positive gate. All other gates have no live evidence producer. Diagnostic FINAL_RESCAN is not K3. The bridge always returns WAIT, even if synthetic gate tests supply all PASS.
 
+Synthetic `FINAL_RESCAN` and `FINAL_PRICE_CANDLE_REVALIDATION` checks also require the evidence envelope's candle reference to match the rechecked candle ID. This prevents a mismatched synthetic envelope from passing the rule; it does not make the diagnostic ticket a genuine K3 or authenticate the source.
+
 For every gate, the envelope must have a finite UTC-seconds `observed_at` in `[now - max_evidence_age_seconds, now]` (policy >0, <=300 s); future, stale, missing, malformed or unsupported evidence is UNKNOWN. An explicit contradiction is FAIL; unverified positive evidence is UNKNOWN. Critical UNKNOWN, FAIL and NOT_APPLICABLE block. Frame/candle reference bindings are checked for the applicable rules. `time_fresh`-based rules also enforce the separate `max_age_seconds`; entry, expiry and final rescan apply their additional rule-specific timing. No live approved source or policy exists. See `backend/gate_evaluation.py` for precise validation and `backend/tests/test_gate_evaluation.py` for per-gate synthetic positive, negative, unverified, stale, malformed and missing cases; these fixtures do not demonstrate real evidence.
 
 | Gate | Current live producer | Rule | Required condition |
