@@ -44,6 +44,11 @@ class ScreenCaptureService : Service() {
     private var crop = floatArrayOf(0f, 0f, 1f, 1f)
     private var bull = 0; private var bear = 0
     private var allowOtc = false
+    private var ocrCrop: FloatArray? = null
+    private var ocr: LocalTextOcr? = null // Worker only.
+    private var ocrFailed = false
+    private var lastOcrTime = 0L
+    private var frameId = 0L
     @Volatile private var generation = 0
     @Volatile private var paused = false
     @Volatile private var lastFrame = 0L
@@ -125,6 +130,9 @@ class ScreenCaptureService : Service() {
             require(area[0] < area[2] && area[1] < area[3])
             crop = area.copyOf(); bull = intent.getIntExtra("bull", 0); bear = intent.getIntExtra("bear", 0)
             allowOtc = intent.getBooleanExtra("allow_otc", false)
+            ocrCrop = intent.getFloatArrayExtra("ocr_crop")?.also { a ->
+                require(a.size == 4 && a.all { it.isFinite() && it in 0f..1f } && a[0] < a[2] && a[1] < a[3])
+            }?.copyOf()
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealMetrics(metrics)
@@ -152,6 +160,9 @@ class ScreenCaptureService : Service() {
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastFrame < 900) return@use
                     lastFrame = now
+                    frameId += 1
+                    val observedAt = System.currentTimeMillis()
+                    val currentFrameId = frameId
                     val locked = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
                     val interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
                     if (locked || !interactive) { main.post { fail("INTERRUPTED", "Screen locked or off") }; return@use }
@@ -182,21 +193,55 @@ class ScreenCaptureService : Service() {
                         pixels[y * w + x] = rgb
                         if (x % 32 == 0 && y % 32 == 0) hash = 31 * hash + rgb
                     }
+                    if (pixels.all { it == pixels[0] }) {
+                        pixels.fill(0)
+                        main.post {
+                            val latest = MarketState.capture()
+                            val eligible = ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this), latest.value.detection,
+                                latest.value.type, latest.value.pair, latest.value.timestamp, System.currentTimeMillis(), allowOtc)
+                            if (ScreenObservationPolicy.mayPublish(active, paused, rev, generation, market.revision, latest.revision, eligible))
+                                ScreenObservationState.set(ScreenObservationState.Snapshot("BLANK_FRAME", "Uniform selected region; no OCR or candidates", observedAt))
+                        }
+                        return@use
+                    }
                     val health = frameHealth.observe(hash, now)
-                    val result = try { ScreenCandleExtractor.extract(pixels, w, h, bull, bear) }
-                        finally { pixels.fill(0) } // Best effort; OS buffers are managed by Android.
+                    var ocrText = if (ocrCrop == null) "OCR disabled" else "OCR not sampled on this frame"
+                    val result = try {
+                        val area = ocrCrop
+                        if (area != null && !ocrFailed && health.state != "UNCHANGED_UNVERIFIED" && (lastOcrTime == 0L || now - lastOcrTime >= 5000)) {
+                            lastOcrTime = now
+                            val ol = (area[0] * w).toInt().coerceIn(0, w - 1); val ot = (area[1] * h).toInt().coerceIn(0, h - 1)
+                            val oright = (area[2] * w).toInt().coerceIn(ol + 1, w); val ob = (area[3] * h).toInt().coerceIn(ot + 1, h)
+                            val ow = oright - ol; val oh = ob - ot
+                            if (ow > 1024 || oh > 1024 || ow.toLong() * oh > 500000) {
+                                ocrFailed = true; ocrText = "OCR_FAILED: selected region too large"
+                            } else {
+                                val cropPixels = IntArray(ow * oh)
+                                try {
+                                    for (yy in 0 until oh) System.arraycopy(pixels, (ot + yy) * w + ol, cropPixels, yy * ow, ow)
+                                    val provider = ocr ?: LocalTextOcr().also { ocr = it }
+                                    val read = provider.recognize(cropPixels, ow, oh, currentFrameId, observedAt)
+                                    if (read.status == "OCR_FAILED") ocrFailed = true
+                                    ocrText = if (read.text != null) "${read.status}: ${read.text} (unverified, confidence unknown, box ${read.bounds})" else "${read.status}: ${read.reason}"
+                                } catch (_: Exception) { ocrFailed = true; ocrText = "OCR_UNAVAILABLE" }
+                                finally { cropPixels.fill(0) }
+                            }
+                        } else if (ocrFailed) ocrText = "OCR_UNAVAILABLE: restart capture to retry"
+                        ScreenCandleExtractor.extract(pixels, w, h, bull, bear)
+                    } finally { pixels.fill(0) } // Best effort; OS buffers are managed by Android.
                     val newest = result.shapes.lastOrNull()
                     val geometry = if (newest == null) "No candidate" else "Last color=${newest.direction}, range=${newest.bottom - newest.top + 1}px, body=${newest.bodyBottom - newest.bodyTop + 1}px, upper=${newest.bodyTop - newest.top}px, lower=${newest.bottom - newest.bodyBottom}px"
                     val unchanged = health.state == "UNCHANGED_UNVERIFIED"
                     val snapshot = if (unchanged) ScreenObservationState.Snapshot("UNCHANGED_UNVERIFIED",
                         "Sampled crop unchanged for ${health.unchangedForMs} ms; feed freshness unknown, candidates cleared. A static market is not proof of a stalled feed.", System.currentTimeMillis())
                     else ScreenObservationState.Snapshot(result.status,
-                        "$geometry; sampled change=${health.state}. Unverified pixels; no price, candle time or closure.", System.currentTimeMillis(), result.shapes.size)
+                        "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. No verified price, candle time or closure.", observedAt, result.shapes.size)
                     main.post {
                         val latest = MarketState.capture()
                         val eligible = ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this), latest.value.detection,
                             latest.value.type, latest.value.pair, latest.value.timestamp, System.currentTimeMillis(), allowOtc)
-                        if (ScreenObservationPolicy.mayPublish(active, paused, rev, generation, market.revision, latest.revision, eligible)) ScreenObservationState.set(snapshot)
+                        if (ScreenObservationPolicy.mayPublish(active, paused, rev, generation, market.revision, latest.revision, eligible) &&
+                            SystemClock.elapsedRealtime() - now in 0L..5000L) ScreenObservationState.set(snapshot)
                         else if (active && !paused && generation == rev) ScreenObservationState.set(
                             ScreenObservationState.Snapshot("RESYNC_REQUIRED", "Market observation changed; frame discarded"))
                     }
@@ -220,6 +265,7 @@ class ScreenCaptureService : Service() {
         reader?.setOnImageAvailableListener(null, null); display?.release(); display = null
         reader?.close(); reader = null
         projection?.unregisterCallback(projectionCallback); projection?.stop(); projection = null
+        workerHandler.post { ocr?.close(); ocr = null }
         worker.quitSafely()
         ScreenObservationState.set(ScreenObservationState.Snapshot(finalStatus, finalDetail))
         super.onDestroy()

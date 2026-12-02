@@ -17,10 +17,12 @@ android {
         applicationId = "com.stg.marketsync"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
     }
 }
 dependencies {
+    // Bundled Latin model, on-device inference (no runtime model download).
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     testImplementation("junit:junit:4.13.2")
 }

@@ -20,7 +20,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
-    private data class CaptureConfig(val crop: FloatArray, val bull: Int, val bear: Int, val allowOtc: Boolean)
+    private data class CaptureConfig(val crop: FloatArray, val bull: Int, val bear: Int, val allowOtc: Boolean, val ocrCrop: FloatArray?)
     private var pendingCapture: CaptureConfig? = null // Never persist or reuse the Android permission result.
     private var scanView: TextView? = null
     private var compatibilityView: TextView? = null
@@ -30,7 +30,7 @@ class MainActivity : Activity() {
             val m = MarketState.current
             val c = ChartCompatibility.classify(BridgeConfig.enabled(this@MainActivity), m.detection, m.pair, m.type,
                 m.timestamp, System.currentTimeMillis(), ScreenCaptureService.active, ScreenObservationState.current.status)
-            compatibilityView?.text = "QxBroker compatibility — not independently verified\nTarget: ${c.target}\nChart: ${c.chart}\nPair: ${c.pair}\nMarket: ${c.market}\nTimeframe: ${c.timeframe}\nPrice: ${c.price}\nOCR: UNAVAILABLE (no local recognizer)\nREAL_ENGINE / OTC_ENGINE: NOT READY\nSignal: ${c.signal}"
+            compatibilityView?.text = "QxBroker compatibility — not independently verified\nTarget: ${c.target}\nChart: ${c.chart}\nPair: ${c.pair}\nMarket: ${c.market}\nTimeframe: ${c.timeframe}\nPrice: ${c.price}\nOCR: opt-in local numeric crop (unverified)\nREAL_ENGINE / OTC_ENGINE: NOT READY\nSignal: ${c.signal}"
             statusHandler.postDelayed(this, 1000)
         }
     }
@@ -50,7 +50,8 @@ class MainActivity : Activity() {
         try {
             startForegroundService(Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.START)
                 .putExtra("result", resultCode).putExtra("data", data).putExtra("crop", config.crop)
-                .putExtra("bull", config.bull).putExtra("bear", config.bear).putExtra("allow_otc", config.allowOtc))
+                .putExtra("bull", config.bull).putExtra("bear", config.bear).putExtra("allow_otc", config.allowOtc)
+                .putExtra("ocr_crop", config.ocrCrop))
         } catch (_: RuntimeException) { ScreenObservationState.set(ScreenObservationState.Snapshot("INTERRUPTED", "Cannot start capture service; request permission again")) }
     }
     private fun captureCommand(action: String) {
@@ -60,7 +61,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }
         column.addView(TextView(this).apply {
-            text = "EXPERIMENTAL — QxBroker compatibility NOT VERIFIED\n\nAccessibility reads ONLY the specified market header view ID in the selected app while enabled. It does not capture screenshots or transmit raw text. A wrongly configured ID may expose unrelated text locally in memory. Incorrect view IDs, incomplete text and OCR can produce incorrect identity; use only a package and selected-header ID independently verified on your device. The service cannot infer NORMAL from missing OTC text. No price is sent and signals remain WAIT.\n\nUse private HTTPS and an API token; do not expose the backend publicly. For the same-phone Termux bridge, use https://127.0.0.1:8765 and enter the certificate SHA-256 shown by setup. For other HTTPS servers leave the pin blank and use a system-trusted certificate. No OCR or automatic trading."
+            text = "EXPERIMENTAL — QxBroker compatibility NOT VERIFIED\n\nAccessibility reads ONLY the specified market header view ID in the selected app while enabled. It does not capture screenshots or transmit raw text. A wrongly configured ID may expose unrelated text locally in memory. Incorrect view IDs, incomplete text and OCR can produce incorrect identity; use only a package and selected-header ID independently verified on your device. The service cannot infer NORMAL from missing OTC text. No price is sent and signals remain WAIT.\n\nUse private HTTPS and an API token; do not expose the backend publicly. For the same-phone Termux bridge, use https://127.0.0.1:8765 and enter the certificate SHA-256 shown by setup. For other HTTPS servers leave the pin blank and use a system-trusted certificate. Optional on-device OCR is experimental; no automatic trading."
             textSize = 15f
         })
         fun field(hintText: String, initial: String = "", secret: Boolean = false): EditText {
@@ -90,13 +91,16 @@ class MainActivity : Activity() {
             } catch (_: Exception) { feedback.text = "Invalid settings: use an exact package/resource ID, HTTPS URL and token. For 127.0.0.1, enter the 64-digit certificate SHA-256; remote HTTPS must use system trust without a pin." }
         }
         column.addView(TextView(this).apply {
-            text = "OPTIONAL SCREEN OBSERVATION — experimental. Android will ask permission to share the screen; private notifications, passwords and other apps may be visible to Android capture. Stop before opening sensitive content. Frames are processed in memory only, never saved or uploaded. Enable and start the configured accessibility header monitor first; pixels are inspected only while it reports a recent NORMAL header, or an explicit OTC header when opted in below; both are unverified and not a guarantee against sensitive content. Select the chart rectangle as left,top,right,bottom percentages of the captured screen and enter the chart's exact bullish and bearish RGB colors as six hex digits. Detection is color geometry only; overlays, text and other apps can cause false candidates. No OCR, exact prices, closure, market verification or trading signals. Rotation or capture resize stops the session and requires new consent."
+            text = "OPTIONAL SCREEN OBSERVATION — experimental. Android will ask permission to share the screen; private notifications, passwords and other apps may be visible to Android capture. Stop before opening sensitive content. Frames are processed in memory only, never saved or uploaded. Enable and start the configured accessibility header monitor first; pixels are inspected only while it reports a recent NORMAL header, or an explicit OTC header when opted in below; both are unverified and not a guarantee against sensitive content. Select the chart rectangle as left,top,right,bottom percentages of the captured screen and enter the chart's exact bullish and bearish RGB colors as six hex digits. Detection is color geometry only; overlays, text and other apps can cause false candidates. Optional local OCR reads only a separately specified region, and any numeric result remains unverified. No exact verified prices, closure, market verification or trading signals. Rotation or capture resize stops the session and requires new consent."
         })
         val area = field("Chart crop: left,top,right,bottom percent (e.g. 5,20,90,80)")
         val bull = field("Bullish chart RGB hex (e.g. 00ff00)")
         val bear = field("Bearish chart RGB hex (e.g. ff0000)")
         val allowOtc = CheckBox(this).apply { text = "Allow unverified OTC pixel inspection for this session (no signals)" }
         column.addView(allowOtc)
+        val allowOcr = CheckBox(this).apply { text = "Enable experimental on-device OCR for selected numeric label (never credentials)" }
+        column.addView(allowOcr)
+        val ocrArea = field("OCR crop within chart: left,top,right,bottom percent")
         scanView = TextView(this).also { column.addView(it); scanListener(ScreenObservationState.current) }
         compatibilityView = TextView(this).also { column.addView(it) }
         button("Request permission and start screen observation") {
@@ -108,7 +112,12 @@ class MainActivity : Activity() {
                 require(b.matches(Regex("[0-9a-fA-F]{6}")) && s.matches(Regex("[0-9a-fA-F]{6}")))
                 val bi = b.toInt(16); val si = s.toInt(16)
                 require(ScreenCandleExtractor.extract(intArrayOf(0), 1, 1, bi, si).status != "INVALID")
-                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, allowOtc.isChecked)
+                val ocrCoords = if (allowOcr.isChecked) {
+                    val c = ocrArea.text.toString().split(',').map { it.trim().toFloat() }
+                    require(c.size == 4 && c.all { it.isFinite() && it in 0f..100f } && c[0] < c[2] && c[1] < c[3])
+                    c.map { it / 100f }.toFloatArray()
+                } else null
+                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, allowOtc.isChecked, ocrCoords)
                 val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 @Suppress("DEPRECATION")
                 startActivityForResult(manager.createScreenCaptureIntent(), 42)
