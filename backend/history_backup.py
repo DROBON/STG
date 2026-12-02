@@ -17,11 +17,16 @@ import time
 
 if __package__:
     from .detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory, EarlyResearchHistory
+    from .multi_timeframe_history import MultiTimeframeHistory
+    from .pattern_history import PatternHistory
 else:
     from detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory, EarlyResearchHistory
+    from multi_timeframe_history import MultiTimeframeHistory
+    from pattern_history import PatternHistory
 
 KINDS = {'detections': (DetectionHistory, 1), 'wait': (WaitDecisionHistory, 1),
-         'research': (ResearchOutcomeHistory, 2), 'early': (EarlyResearchHistory, 2)}
+         'research': (ResearchOutcomeHistory, 2), 'early': (EarlyResearchHistory, 2),
+         'mtf': (MultiTimeframeHistory, 1), 'patterns': (PatternHistory, 1)}
 MAX_BYTES = 64 * 1024 * 1024
 
 

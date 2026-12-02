@@ -241,6 +241,61 @@ class TlsIntegrationTests(unittest.TestCase):
         return self.raw_call('POST', '/dashboard/login', urlencode({'token': self.token}),
                              {'Origin': origin, 'Content-Type': 'application/x-www-form-urlencoded'})
 
+    def test_pattern_https_replay_history_recovery_and_scope(self):
+        from backend.pattern_history import PatternHistory
+        from backend.tests.test_pattern_history import data
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'patterns.sqlite3'
+            self.server.pattern_history = PatternHistory(path)
+            self.addCleanup(setattr, self.server, 'pattern_history', None)
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/pattern-history?account_context=DEMO')[0], 401)
+            _, headers, _ = self.login(); cookie = headers['Set-Cookie'].split(';', 1)[0]
+            auth = {'Cookie':cookie, 'Origin':f'https://127.0.0.1:{self.server.server_port}', 'Content-Type':'application/json'}
+            payload = {'csv':data(2), 'asset':'EUR/USD', 'market_type':'NORMAL', 'period_seconds':60, 'account_context':'DEMO'}
+            code, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)
+            self.assertEqual((code,json.loads(raw)['research']['pattern_history_status']), (200,'RECORDED'))
+            self.server.pattern_history = PatternHistory(path)
+            self.assertGreater(len(self.call('GET', '/api/pattern-history?account_context=DEMO')[1]['patterns']), 0)
+            self.assertEqual(self.call('GET', '/api/pattern-history?account_context=REAL')[1]['patterns'], [])
+            self.assertEqual(self.call('GET', '/api/pattern-history')[0], 400)
+            payload['csv'] = data(8)
+            code, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)
+            self.assertEqual((code,json.loads(raw)['research']['pattern_history_status']), (200,'RECORDED'))
+            self.assertTrue(any(r['status'] == 'EXPIRED' for r in self.call('GET', '/api/pattern-history?account_context=DEMO')[1]['patterns']))
+            payload['csv'] = data(2).replace('NORMAL,DEMO', 'OTC,DEMO', 1)
+            self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)[0], 400)
+            self.assertEqual(self.server.state.status()['signal'], 'WAIT')
+
+    def test_multi_timeframe_https_history_recovery_and_otc_boundary(self):
+        from backend.multi_timeframe_history import MultiTimeframeHistory
+        from backend.tests.test_multi_timeframe_replay import PRIMARY, SECOND
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'mtf.sqlite3'
+            self.server.mtf_history = MultiTimeframeHistory(path)
+            self.addCleanup(setattr, self.server, 'mtf_history', None)
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/mtf-history?account_context=DEMO')[0], 401)
+            self.assertEqual(self.call('GET', '/api/mtf-history?account_context=DEMO', token='bad')[0], 401)
+            _, headers, _ = self.login(); cookie = headers['Set-Cookie'].split(';', 1)[0]
+            auth = {'Cookie':cookie, 'Origin':f'https://127.0.0.1:{self.server.server_port}', 'Content-Type':'application/json'}
+            payload = {'csv':PRIMARY, 'asset':'EUR/USD', 'market_type':'NORMAL', 'period_seconds':60,
+                       'account_context':'DEMO', 'context_csv':SECOND, 'context_period_seconds':300}
+            code, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)
+            self.assertEqual(code, 200)
+            result = json.loads(raw)['research']
+            self.assertEqual((result['signal'], result['mtf_history_status']), ('BLOCK','RECORDED'))
+            self.assertEqual(result['cycles'][0]['context_hypotheses']['multi_timeframe']['status'], 'AGREE')
+            self.server.mtf_history = MultiTimeframeHistory(path)
+            self.assertEqual(len(self.call('GET', '/api/mtf-history?account_context=DEMO')[1]['snapshots']), 3)
+            self.assertEqual(self.call('GET', '/api/mtf-history?account_context=REAL')[1]['snapshots'], [])
+            self.assertEqual(self.call('GET', '/api/mtf-history')[0], 400)
+            self.assertEqual(self.call('GET', '/api/mtf-history?account_context=DEMO&account_context=REAL')[0], 400)
+            code, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)
+            self.assertEqual((code, json.loads(raw)['research']['mtf_history_status']), (200,'ALREADY_RECORDED'))
+            payload['context_csv'] = SECOND.replace('NORMAL,DEMO', 'OTC,DEMO', 1)
+            self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)[0], 400)
+            self.assertEqual(len(self.call('GET', '/api/mtf-history?account_context=DEMO')[1]['snapshots']), 3)
+            self.assertEqual(self.server.state.status()['signal'], 'WAIT')
+
     def test_research_outcome_history_opt_in_authentication_and_isolation(self):
         from backend.detection_history import ResearchOutcomeHistory
         from backend.tests.test_dual_market_research import dataset

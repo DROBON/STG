@@ -148,6 +148,102 @@
     });
     refreshEarly(); setInterval(refreshEarly, 15000);
   }
+  const patternStatus = document.getElementById('pattern-status');
+  const patternList = document.getElementById('pattern-list');
+  const patternAccount = document.getElementById('pattern-account');
+  if (patternStatus && patternList && patternAccount) {
+    let version = 0, controller = null;
+    const clearPatterns = msg => { patternList.replaceChildren(); patternStatus.textContent = msg; };
+    async function refreshPatterns() {
+      const account = patternAccount.value, captured = ++version;
+      if (controller) controller.abort();
+      if (document.hidden || !['DEMO','REAL'].includes(account)) { clearPatterns('Pattern history hidden.'); return; }
+      const request = new AbortController(); controller = request;
+      const timer = setTimeout(() => request.abort(), 4000);
+      try {
+        const response = await fetch('/api/dashboard/pattern-history?account_context=' + account,
+          {cache:'no-store', credentials:'same-origin', signal:request.signal});
+        if (!response.ok) throw new Error('unavailable');
+        const data = await response.json();
+        if (document.hidden || captured !== version) return;
+        if (!data.enabled) { clearPatterns('Pattern recording is off.'); return; }
+        if (!Array.isArray(data.patterns)) throw new Error('invalid');
+        patternList.replaceChildren();
+        for (const item of data.patterns.slice(0,30)) {
+          if (!item || item.account_context_claim !== account || item.market_type_claim !== 'NORMAL' ||
+              !/^[A-Z]{3}\/[A-Z]{3}$/.test(item.asset_claim) || typeof item.name !== 'string' || item.name.length > 100 ||
+              item.classification !== 'HISTORICAL_UNVERIFIED_SHAPE_LIFECYCLE' || item.confirmation !== 'UNCONFIRMED' ||
+              item.decision !== 'BLOCK' || !['UNRESOLVED','INVALIDATED','EXPIRED'].includes(item.status)) continue;
+          const row = document.createElement('li');
+          row.textContent = `OFFLINE SHAPE · ${account} claim · ${item.asset_claim} · ${item.name} · ${item.status} · unconfirmed generic range heuristic · BLOCK`;
+          patternList.append(row);
+        }
+        patternStatus.textContent = patternList.children.length ? 'Historical shapes only; not signals.' : 'No shapes for this account.';
+      } catch (_) {
+        if (!document.hidden && captured === version) clearPatterns('Pattern history unavailable.');
+      } finally { clearTimeout(timer); if (captured === version) controller = null; }
+    }
+    patternAccount.addEventListener('change', refreshPatterns);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { version++; if (controller) controller.abort(); clearPatterns('Pattern history hidden in background.'); }
+      else refreshPatterns();
+    });
+    refreshPatterns(); setInterval(refreshPatterns, 15000);
+  }
+  const mtfStatus = document.getElementById('mtf-status');
+  const mtfList = document.getElementById('mtf-list');
+  const mtfAccount = document.getElementById('mtf-account');
+  if (mtfStatus && mtfList && mtfAccount) {
+    let version = 0, controller = null;
+    const clearMtf = msg => { mtfList.replaceChildren(); mtfStatus.textContent = msg; };
+    async function refreshMtf() {
+      const account = mtfAccount.value, captured = ++version;
+      if (controller) controller.abort();
+      if (document.hidden || !['DEMO','REAL'].includes(account)) { clearMtf('Multi-timeframe history hidden.'); return; }
+      const request = new AbortController(); controller = request;
+      const timer = setTimeout(() => request.abort(), 4000);
+      try {
+        const response = await fetch('/api/dashboard/mtf-history?account_context=' + account,
+          {cache:'no-store', credentials:'same-origin', signal:request.signal});
+        if (!response.ok) throw new Error('unavailable');
+        const data = await response.json();
+        if (document.hidden || captured !== version) return;
+        if (!data.enabled) { clearMtf('Multi-timeframe recording is off.'); return; }
+        if (!Array.isArray(data.snapshots)) throw new Error('invalid');
+        mtfList.replaceChildren();
+        for (const item of data.snapshots.slice(0,30)) {
+          const ev = item && item.evidence;
+          if (!ev || ev.account_context_claim !== account || ev.market_type_claim !== 'NORMAL' ||
+              !/^[A-Z]{3}\/[A-Z]{3}$/.test(ev.asset_claim) || typeof ev.as_of !== 'string' || ev.as_of.length > 40 ||
+              item.classification !== 'HISTORICAL_UNVERIFIED_RESEARCH' || item.confirmation !== 'UNCONFIRMED' ||
+              item.decision !== 'BLOCK' || item.probability !== null || !['AGREE','DISAGREE','UNKNOWN'].includes(item.status)) continue;
+          const row = document.createElement('li');
+          row.textContent = `OFFLINE UNCONFIRMED · ${account} claim · ${ev.asset_claim} · ${ev.as_of} · candle bodies ${item.status} · BLOCK`;
+          mtfList.append(row);
+        }
+        if (Array.isArray(data.disagreements)) {
+          for (const item of data.disagreements.slice(0,30)) {
+            if (!item || item.account_context_claim !== account || item.market_type_claim !== 'NORMAL' ||
+                !/^[A-Z]{3}\/[A-Z]{3}$/.test(item.asset_claim) || item.classification !== 'HISTORICAL_UNVERIFIED_MTF_DISAGREEMENT' ||
+                item.confirmation !== 'UNCONFIRMED' || item.decision !== 'BLOCK' ||
+                !['UNRESOLVED','INVALIDATED','EXPIRED'].includes(item.status)) continue;
+            const row = document.createElement('li');
+            row.textContent = `OFFLINE DISAGREEMENT · ${account} claim · ${item.asset_claim} · ${item.status} · unconfirmed · BLOCK`;
+            mtfList.append(row);
+          }
+        }
+        mtfStatus.textContent = mtfList.children.length ? 'Historical snapshots and disagreement episodes only; not a signal.' : 'No snapshots for this account.';
+      } catch (_) {
+        if (!document.hidden && captured === version) clearMtf('Multi-timeframe history unavailable.');
+      } finally { clearTimeout(timer); if (captured === version) controller = null; }
+    }
+    mtfAccount.addEventListener('change', refreshMtf);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { version++; if (controller) controller.abort(); clearMtf('Multi-timeframe history hidden in background.'); }
+      else refreshMtf();
+    });
+    refreshMtf(); setInterval(refreshMtf, 15000);
+  }
   refresh();
   setInterval(refresh, 15000);
 })();

@@ -81,5 +81,32 @@ const vm = require('node:vm');
   await tick(); assert.equal(earlyList.children.length, 1); assert.match(earlyList.children[0].textContent, /NOT a live signal/);
   assert.match(earlyList.children[0].textContent, /historical lifecycle EXPIRED/);
   earlyAccount.value='REAL'; earlyChange.change(); await tick(); assert.equal(earlyList.children.length, 0);
-  console.log('History controlled tests passed: disabled, records, safe text, background, offline, outcome filters, offline hypothesis and forged classification.');
+  const makeList = () => ({children:[], replaceChildren(){this.children=[];}, append(x){this.children.push(x);}});
+  const mtfList = makeList(), patternList = makeList(), mtfStatus = {textContent:''}, patternStatus = {textContent:''};
+  const changes = {}, mtfAccount = {value:'DEMO', addEventListener:(_,fn)=>{changes.mtf=fn;}},
+    patternAccount = {value:'DEMO', addEventListener:(_,fn)=>{changes.pattern=fn;}};
+  const events = {};
+  const doc4 = {hidden:false, getElementById:id => ({'history-status':status,'history-list':list,
+    'mtf-status':mtfStatus,'mtf-list':mtfList,'mtf-account':mtfAccount,
+    'pattern-status':patternStatus,'pattern-list':patternList,'pattern-account':patternAccount})[id] || null,
+    createElement:()=>({textContent:''}), addEventListener:(name,fn)=>{(events[name] ||= []).push(fn);}};
+  const m = {classification:'HISTORICAL_UNVERIFIED_RESEARCH', confirmation:'UNCONFIRMED', decision:'BLOCK', probability:null,
+    status:'DISAGREE', evidence:{account_context_claim:'DEMO',market_type_claim:'NORMAL',asset_claim:'EUR/USD',as_of:'2026-01-01T00:05:00Z'}};
+  const p = {account_context_claim:'DEMO',market_type_claim:'NORMAL',asset_claim:'EUR/USD',name:'<shape>',
+    classification:'HISTORICAL_UNVERIFIED_SHAPE_LIFECYCLE',confirmation:'UNCONFIRMED',decision:'BLOCK',status:'EXPIRED'};
+  const episode = {account_context_claim:'DEMO',market_type_claim:'NORMAL',asset_claim:'EUR/USD',
+    classification:'HISTORICAL_UNVERIFIED_MTF_DISAGREEMENT',confirmation:'UNCONFIRMED',decision:'BLOCK',status:'INVALIDATED'};
+  const ctx4 = {document:doc4, AbortController, Date, Number, setTimeout:()=>1, clearTimeout:()=>{}, setInterval:()=>{},
+    fetch:async url => url.startsWith('/api/dashboard/mtf-history') ? {ok:true,json:async()=>({enabled:true,snapshots:[m,{...m,decision:'CALL'}, {...m,evidence:{...m.evidence,market_type_claim:'OTC'}}],disagreements:[episode,{...episode,decision:'CALL'}]})} :
+      url.startsWith('/api/dashboard/pattern-history') ? {ok:true,json:async()=>({enabled:true,patterns:[p,{...p,market_type_claim:'OTC'}, {...p,decision:'CALL'}]})} :
+      {ok:true,json:async()=>({enabled:false,observations:[]})}};
+  vm.runInNewContext(fs.readFileSync(__dirname + '/history.js','utf8'),ctx4); await tick();
+  assert.equal(mtfList.children.length,2); assert.match(mtfList.children[0].textContent,/DISAGREE/);
+  assert.match(mtfList.children[1].textContent,/DISAGREEMENT.*INVALIDATED/);
+  assert.equal(patternList.children.length,1); assert.match(patternList.children[0].textContent,/<shape>/);
+  mtfAccount.value='REAL'; changes.mtf(); patternAccount.value='REAL'; changes.pattern(); await tick();
+  assert.equal(mtfList.children.length,0); assert.equal(patternList.children.length,0);
+  doc4.hidden=true; events.visibilitychange.forEach(fn=>fn());
+  assert.match(mtfStatus.textContent,/hidden/); assert.match(patternStatus.textContent,/hidden/);
+  console.log('History controlled tests passed: disabled, records, safe text, background, offline, outcomes, pattern and multi-timeframe scope/forgery.');
 })().catch(err => { console.error(err); process.exitCode = 1; });

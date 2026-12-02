@@ -12,7 +12,8 @@ const vm = require('node:vm');
   const account = {value:'DEMO', addEventListener: (_, fn) => { account.change = fn; }};
   const input = value => ({value, addEventListener:(_, fn) => {}});
   const elements = {'replay-account':account, 'replay-form':form, 'replay-status':status, 'replay-cycles':list, 'replay-market':market,
-    'replay-asset':input('EUR/USD'), 'replay-period':input('60'), 'replay-horizon':input('300'), 'replay-file':{files:[file], addEventListener:()=>{}}};
+    'replay-asset':input('EUR/USD'), 'replay-period':input('60'), 'replay-horizon':input('300'), 'replay-file':{files:[file], addEventListener:()=>{}},
+    'replay-context-file':{files:[], addEventListener:()=>{}}, 'replay-context-period':input('300')};
   const handlers = {};
   const document = {hidden:false, getElementById:id => elements[id], createElement:() => ({textContent:''}),
     addEventListener:(name, cb) => {handlers[name] = cb;}};
@@ -23,6 +24,7 @@ const vm = require('node:vm');
   next.json = async () => {
     const result = await initial();
     result.research.cycles[0].context_hypotheses = {classification:'HISTORICAL_UNVERIFIED_RESEARCH', decision:'BLOCK', probability:null,
+      multi_timeframe:{classification:'HISTORICAL_UNVERIFIED_RESEARCH',confirmation:'UNCONFIRMED',decision:'BLOCK',probability:null,status:'DISAGREE'},
       hints:[{category:'MOMENTUM_SHIFT', confirmation:'UNCONFIRMED', decision:'BLOCK', probability:null, classification:'HISTORICAL_UNVERIFIED_HYPOTHESIS'},
              {category:'FORGED_SIGNAL', confirmation:'UNCONFIRMED', decision:'CALL', probability:null, classification:'HISTORICAL_UNVERIFIED_HYPOTHESIS'}]};
     return result;
@@ -37,7 +39,18 @@ const vm = require('node:vm');
   assert.match(list.children[0].textContent, /unconfirmed chart shapes: DOUBLE_TOP_SHAPE/);
   assert.doesNotMatch(list.children[0].textContent, /FORGED_DIRECTION/);
   assert.match(list.children[0].textContent, /historical hypotheses: MOMENTUM_SHIFT/);
+  assert.match(list.children[0].textContent, /unconfirmed multi-timeframe candle-body context: DISAGREE/);
   assert.doesNotMatch(list.children[0].textContent, /FORGED_SIGNAL/);
+  elements['replay-context-file'].files = [file];
+  let sent;
+  ctx.fetch = async (_, options) => { sent = JSON.parse(options.body); return next; };
+  form.submit({preventDefault(){}}); await tick();
+  assert.equal(sent.context_period_seconds, 300);
+  assert.equal(sent.context_csv, await file.text());
+  elements['replay-context-period'].value = '60';
+  form.submit({preventDefault(){}}); await tick();
+  assert.match(status.textContent, /Import failed/);
+  elements['replay-context-file'].files = [];
   market.value = 'OTC'; market.change();
   assert.equal(list.children.length, 0);
   form.submit({preventDefault(){}}); await tick(); // Reject response from the NORMAL engine for an OTC selection.

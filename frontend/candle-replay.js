@@ -6,7 +6,7 @@
   let requestVersion = 0;
   let controller = null;
   function clear(message) { list.replaceChildren(); status.textContent = message; }
-  for (const id of ['replay-market', 'replay-account', 'replay-asset', 'replay-period', 'replay-horizon', 'replay-file']) document.getElementById(id).addEventListener('change', () => {
+  for (const id of ['replay-market', 'replay-account', 'replay-asset', 'replay-period', 'replay-horizon', 'replay-file', 'replay-context-file', 'replay-context-period']) document.getElementById(id).addEventListener('change', () => {
     requestVersion++;
     if (controller) controller.abort();
     clear('Account or market claim changed; prior import cleared.');
@@ -37,9 +37,17 @@
           !['EUR/USD','GBP/USD','USD/JPY','AUD/USD','USD/CAD','USD/CHF','NZD/USD','EUR/JPY'].includes(asset) ||
           ![60,180,300,900,1800,3600,14400].includes(period) || ![60,180,300,900,1800].includes(horizon)) throw new Error('invalid input');
       const csv = await file.text();
+      const contextFile = document.getElementById('replay-context-file').files[0];
+      const contextPeriod = Number(document.getElementById('replay-context-period').value);
+      const request = {csv, asset, market_type:market, period_seconds:period, account_context:account, horizon_seconds:horizon};
+      if (contextFile) {
+        if (contextFile.size > 100000 || contextPeriod === period || ![60,180,300,900,1800,3600,14400].includes(contextPeriod)) throw new Error('invalid context');
+        request.context_csv = await contextFile.text();
+        request.context_period_seconds = contextPeriod;
+      }
       if (document.hidden || version !== requestVersion) return;
       const response = await fetch('/api/dashboard/market-research', {method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: current.signal,
-        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({csv, asset, market_type: market, period_seconds: period, account_context:account, horizon_seconds:horizon})});
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request)});
       if (!response.ok) throw new Error('replay unavailable');
       const data = (await response.json()).research;
       if (document.hidden || version !== requestVersion) return;
@@ -63,6 +71,9 @@
           extra.probability === null && Array.isArray(extra.hints) ? extra.hints.filter(h => h && h.confirmation === 'UNCONFIRMED' &&
             h.decision === 'BLOCK' && h.probability === null && h.classification === 'HISTORICAL_UNVERIFIED_HYPOTHESIS')
             .map(h => String(h.category).slice(0, 40)).join(', ') : '';
+        const mtf = extra && extra.multi_timeframe;
+        const mtfText = mtf && mtf.classification === 'HISTORICAL_UNVERIFIED_RESEARCH' && mtf.decision === 'BLOCK' &&
+          mtf.confirmation === 'UNCONFIRMED' && mtf.probability === null && ['AGREE','DISAGREE','UNKNOWN'].includes(mtf.status) ? mtf.status : '';
         const technical = cycle.market_research && cycle.market_research.technical;
         const fmt = value => typeof value === 'number' && Number.isFinite(value) ? value.toPrecision(6) : 'INSUFFICIENT';
         const events = causal && Array.isArray(causal.events) ? causal.events.map(e => String(e.kind).slice(0, 40)).join(', ') : '';
@@ -76,8 +87,31 @@
             ` · EMA 9/20/50/200 ${fmt(technical.ema_9)}/${fmt(technical.ema_20)}/${fmt(technical.ema_50)}/${fmt(technical.ema_200)} · RSI ${fmt(technical.rsi_14)} · ATR ${fmt(technical.atr_14_wilder)} · ADX ${fmt(technical.adx_14_wilder)}` : '') +
           (names ? ` · unconfirmed: ${names}` : '') + (chartShapes ? ` · unconfirmed chart shapes: ${chartShapes}` : '') +
           (extraHints ? ` · historical hypotheses: ${extraHints} (unconfirmed, no probability)` : '') +
+          (mtfText ? ` · unconfirmed multi-timeframe candle-body context: ${mtfText}` : '') +
           (gates ? ` · research gates: ${gates}` : '');
         list.append(line);
+      }
+      if (Array.isArray(data.multi_timeframe_disagreements)) {
+        for (const item of data.multi_timeframe_disagreements.slice(0,100)) {
+          if (!item || item.account_context_claim !== account || item.market_type_claim !== 'NORMAL' || item.asset_claim !== asset ||
+              item.period_seconds !== period || item.classification !== 'HISTORICAL_UNVERIFIED_MTF_DISAGREEMENT' ||
+              item.confirmation !== 'UNCONFIRMED' || item.decision !== 'BLOCK' ||
+              !['UNRESOLVED','INVALIDATED','EXPIRED'].includes(item.status)) continue;
+          const row = document.createElement('li');
+          row.textContent = `OFFLINE DISAGREEMENT · ${item.status} · unconfirmed candle-body context, not a signal`;
+          list.append(row);
+        }
+      }
+      if (Array.isArray(data.pattern_lifecycles)) {
+        for (const item of data.pattern_lifecycles.slice(0,100)) {
+          if (!item || item.account_context_claim !== account || item.market_type_claim !== 'NORMAL' || item.asset_claim !== asset ||
+              item.period_seconds !== period || item.classification !== 'HISTORICAL_UNVERIFIED_SHAPE_LIFECYCLE' ||
+              item.confirmation !== 'UNCONFIRMED' || item.decision !== 'BLOCK' ||
+              !['UNRESOLVED','INVALIDATED','EXPIRED'].includes(item.status) || typeof item.name !== 'string') continue;
+          const row = document.createElement('li');
+          row.textContent = `OFFLINE SHAPE · ${item.name.slice(0,100)} · ${item.status} · generic range heuristic, unconfirmed, not a signal`;
+          list.append(row);
+        }
       }
       const early = data.early_research;
       if (early && early.status === 'EXPERIMENTAL_UNVERIFIED' && early.probability === null && Array.isArray(early.records)) {
@@ -113,7 +147,13 @@
       const earlyMessages = {DISABLED:'Offline hypothesis recording is off.', RECORDED_HYPOTHESES:'Offline hypotheses saved.',
         ALREADY_RECORDED:'Offline hypotheses already recorded.', NO_HYPOTHESES:'No offline hypotheses to save.', ERROR:'Offline hypotheses could not be saved.'};
       const earlyMessage = earlyMessages[data.early_history_status] || 'Offline hypothesis history status unavailable.';
-      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${account} (user claim) · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. ${historyMessage} ${earlyMessage} Not live, not trading advice.`;
+      const mtfMessages = {DISABLED:'Multi-timeframe recording is off.', RECORDED:'Multi-timeframe snapshots saved.',
+        ALREADY_RECORDED:'Multi-timeframe snapshots already recorded.', NO_SNAPSHOTS:'No multi-timeframe snapshots to save.', ERROR:'Multi-timeframe snapshots could not be saved.'};
+      const mtfMessage = mtfMessages[data.mtf_history_status] || 'Multi-timeframe history status unavailable.';
+      const patternMessages = {DISABLED:'Pattern recording is off.', RECORDED:'Pattern history saved.',
+        ALREADY_RECORDED:'Pattern history already recorded.', NO_PATTERNS:'No shapes to record.', ERROR:'Pattern history could not be saved.'};
+      const patternMessage = patternMessages[data.pattern_history_status] || 'Pattern history status unavailable.';
+      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${account} (user claim) · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. ${historyMessage} ${earlyMessage} ${mtfMessage} ${patternMessage} Not live, not trading advice.`;
     } catch (_) {
       if (!document.hidden && version === requestVersion) clear('Import failed or unavailable. Verify CSV, market claim, size, pair and timeframe.');
     } finally {

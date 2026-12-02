@@ -169,7 +169,8 @@ def candle_walk_forward(cycles, period, train_size=30, test_size=10, min_trainin
             'limitations': 'Unverified imported bars and market claims; hypothetical outcomes only. Next-open fill assumes zero latency, spread, fees, slippage and payout. No broker, trade, live signal, accuracy guarantee or profitability claim.'}
 
 
-def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, account_context=None, horizon_seconds=300):
+def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, account_context=None, horizon_seconds=300,
+                         context_csv=None, context_period_seconds=None):
     if market_type == 'NORMAL':
         engine = RealMarketResearch()
     elif market_type == 'OTC':
@@ -181,6 +182,19 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, ac
         if account_context is not None and market_type != 'NORMAL':
             raise ValueError('OTC_MARKET_BLOCKED')
         report = _analyze_csv(csv_text, asset, market_type, period, as_of, allow_otc_research=True, account_context=account_context)
+        if (context_csv is None) != (context_period_seconds is None):
+            raise ValueError('both context CSV and timeframe are required')
+        context_cycles = None
+        if context_csv is not None:
+            if account_context not in ('DEMO', 'REAL') or market_type != 'NORMAL' or context_period_seconds == period:
+                raise ValueError('invalid multi-timeframe context scope')
+            secondary = _analyze_csv(context_csv, asset, 'NORMAL', context_period_seconds, report['as_of_utc'],
+                                     account_context=account_context)
+            # Reject ambiguous streams, including duplicate/reordered or malformed
+            # rows. Missing intervals are preserved as missing, never synthesized.
+            if report['counts']['INVALID'] or secondary['counts']['INVALID']:
+                raise ValueError('invalid multi-timeframe input')
+            context_cycles = {c['timestamp']: c for c in secondary['cycles'] if c['cycle'] == 'ANALYZED'}
         prior = []
         for cycle in report['cycles']:
             if cycle['cycle'] != 'ANALYZED':
@@ -202,6 +216,23 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, ac
                 else:
                     from early_research import historical_context_hypotheses
                 cycle['context_hypotheses'] = historical_context_hypotheses(cycle, prior[-1] if prior else None)
+                if context_cycles is not None:
+                    if __package__:
+                        from .multi_timeframe_context import compare_closed_bars
+                    else:
+                        from multi_timeframe_context import compare_closed_bars
+                    close_at = dt.datetime.fromisoformat(cycle['timestamp']) + dt.timedelta(seconds=period)
+                    epoch = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+                    start = epoch + dt.timedelta(seconds=((close_at - epoch) // dt.timedelta(seconds=context_period_seconds) - 1) * context_period_seconds)
+                    other = context_cycles.get(start.isoformat())
+                    def as_row(item):
+                        m = item['microstructure']
+                        return {'datetime':item['timestamp'], **{k:m[k] for k in ('open','high','low','close')}}
+                    identity = {'account_context':account_context, 'asset':asset, 'market_type':'NORMAL'}
+                    streams = [dict(identity, period_seconds=period, rows=[as_row(cycle)]),
+                               dict(identity, period_seconds=context_period_seconds, rows=[as_row(other)] if other else [])]
+                    cycle['context_hypotheses']['multi_timeframe'] = compare_closed_bars(
+                        streams, account_context=account_context, asset=asset, as_of=close_at.isoformat())
             prior.append(cycle)
         report.update({'engine_id': engine.engine_id, 'classification_status': 'REAL_MARKET_UNVERIFIED' if market_type == 'NORMAL' else 'OTC_UNVERIFIED',
                        'calibration_status': 'NOT_CALIBRATED', 'direction_candidate': None,
@@ -218,4 +249,16 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, ac
             report['early_research'] = historical_hypotheses(report['cycles'], asset=asset, account_context=account_context,
                                                              period=period, input_digest=report['input_utf8_sha256'],
                                                              horizon_seconds=horizon_seconds)
+            if __package__:
+                from .pattern_research_lifecycle import pattern_lifecycles
+            else:
+                from pattern_research_lifecycle import pattern_lifecycles
+            report['pattern_lifecycles'] = pattern_lifecycles(report['cycles'], account=account_context, asset=asset, period=period)
+            if context_cycles is not None:
+                if __package__:
+                    from .multi_timeframe_lifecycle import disagreement_lifecycles
+                else:
+                    from multi_timeframe_lifecycle import disagreement_lifecycles
+                report['multi_timeframe_disagreements'] = disagreement_lifecycles(
+                    report['cycles'], account=account_context, asset=asset, period=period)
         return report

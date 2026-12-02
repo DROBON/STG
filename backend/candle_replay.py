@@ -20,19 +20,31 @@ def main():
                    help='hypothetical research horizon, not a live prediction')
     p.add_argument('--as-of', required=True, help='timezone-aware replay cutoff')
     p.add_argument('--dual-market-research', action='store_true', help='use unverified NORMAL research (legacy flag); signals remain BLOCK')
+    p.add_argument('--context-csv', type=Path, help='optional independently supplied historical timeframe CSV')
+    p.add_argument('--context-period-seconds', type=int, help='timeframe claim for context CSV')
     args = p.parse_args()
     try:
         with args.csv.open('rb') as f:
             raw = f.read(100001)
         if len(raw) > 100000:
             raise ValueError('CSV too large')
+        if (args.context_csv is None) != (args.context_period_seconds is None) or (args.context_csv is not None and not args.dual_market_research):
+            raise ValueError('context CSV and timeframe require dual-market research together')
+        context_csv = None
+        if args.context_csv is not None:
+            with args.context_csv.open('rb') as f:
+                context_raw = f.read(100001)
+            if len(context_raw) > 100000:
+                raise ValueError('context CSV too large')
+            context_csv = context_raw.decode('utf-8-sig')
         if args.dual_market_research:
             if __package__:
                 from .dual_market_research import analyze_research_csv
             else:
                 from dual_market_research import analyze_research_csv
             report = analyze_research_csv(raw.decode('utf-8-sig'), args.asset, args.market_type, args.period_seconds, args.as_of,
-                                          account_context=args.account_context, horizon_seconds=args.horizon_seconds)
+                                          account_context=args.account_context, horizon_seconds=args.horizon_seconds,
+                                          context_csv=context_csv, context_period_seconds=args.context_period_seconds)
         else:
             report = analyze_csv(raw.decode('utf-8-sig'), args.asset, args.market_type, args.period_seconds, args.as_of, account_context=args.account_context)
     except (OSError, UnicodeError, ValueError) as exc:

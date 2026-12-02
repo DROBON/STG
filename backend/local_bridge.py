@@ -376,7 +376,7 @@ class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, address, token, state=None, outcome_history=None, early_history=None):
+    def __init__(self, address, token, state=None, outcome_history=None, early_history=None, mtf_history=None, pattern_history=None):
         if address[0] != '127.0.0.1':
             raise ValueError('loopback only')
         super().__init__(address, Handler)
@@ -385,6 +385,8 @@ class LocalServer(ThreadingHTTPServer):
         self.state = state or State()
         self.outcome_history = outcome_history
         self.early_history = early_history
+        self.mtf_history = mtf_history
+        self.pattern_history = pattern_history
         self.session_lock = threading.Lock()
         self.sessions = {}
         self.login_attempts = []
@@ -526,11 +528,15 @@ class Handler(BaseHTTPRequestHandler):
             self.static_file(name, 'text/html; charset=utf-8'); return
         if path in ('/dashboard.css', '/dashboard.js', '/history.js', '/candle-replay.js', '/risk-preview.js'):
             self.static_file(path[1:], 'text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8'); return
-        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/wait-history', '/api/dashboard/outcomes', '/api/dashboard/early-history'):
+        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/wait-history', '/api/dashboard/outcomes', '/api/dashboard/early-history', '/api/dashboard/mtf-history', '/api/dashboard/pattern-history'):
             if self.headers.get('Origin') is not None and not self.valid_origin():
                 self.reply(403, {'error': 'invalid origin'}); return
             if not self.server.session_valid(self.current_session()):
                 self.reply(401, {'error': 'session required'}); return
+            if path.endswith('/pattern-history'):
+                self.pattern_history_response(); return
+            if path.endswith('/mtf-history'):
+                self.mtf_history_response(); return
             if path.endswith('/early-history'):
                 self.early_history_response(); return
             if path.endswith('/outcomes'):
@@ -541,6 +547,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.history_response(); return
             self.reply(200, {'status': self.server.state.status()}); return
         if not self.authorized(): return
+        if path == '/api/pattern-history':
+            self.pattern_history_response(); return
+        if path == '/api/mtf-history':
+            self.mtf_history_response(); return
         if path == '/api/early-history':
             self.early_history_response(); return
         if path == '/api/outcomes':
@@ -611,6 +621,35 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {'error':'early history unavailable'}); return
         self.reply(200, {'enabled':history is not None, 'hypotheses':rows})
 
+    def pattern_history_response(self):
+        try:
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+            if set(query) != {'account_context'} or len(query['account_context']) != 1 or query['account_context'][0] not in ('DEMO', 'REAL'):
+                raise ValueError('explicit account required')
+        except ValueError:
+            self.reply(400, {'error':'invalid pattern history filter'}); return
+        history = self.server.pattern_history
+        try:
+            rows = history.recent(query['account_context'][0]) if history is not None else []
+        except (sqlite3.Error, OSError, ValueError, TypeError, UnicodeError):
+            self.reply(503, {'error':'pattern history unavailable'}); return
+        self.reply(200, {'enabled':history is not None, 'patterns':rows})
+
+    def mtf_history_response(self):
+        try:
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+            if set(query) != {'account_context'} or len(query['account_context']) != 1 or query['account_context'][0] not in ('DEMO', 'REAL'):
+                raise ValueError('explicit account required')
+        except ValueError:
+            self.reply(400, {'error':'invalid multi-timeframe history filter'}); return
+        history = self.server.mtf_history
+        try:
+            rows = history.recent(query['account_context'][0]) if history is not None else []
+            episodes = history.recent_episodes(query['account_context'][0]) if history is not None else []
+        except (sqlite3.Error, OSError, ValueError, TypeError, UnicodeError):
+            self.reply(503, {'error':'multi-timeframe history unavailable'}); return
+        self.reply(200, {'enabled':history is not None, 'snapshots':rows, 'disagreements':episodes})
+
     def candle_replay(self, dual_market=False):
         # Imported offline data never modifies live state, history or signals.
         if not self.valid_origin() or not self.server.session_valid(self.current_session()):
@@ -618,9 +657,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if len(self.headers.get_all('Content-Type', [])) != 1 or self.headers.get_content_type() != 'application/json':
                 raise ValueError('invalid request')
-            request = json.loads(self.bounded_body(128000).decode('utf-8'), object_pairs_hook=unique_json_object)
+            request = json.loads(self.bounded_body(230000 if dual_market else 128000).decode('utf-8'), object_pairs_hook=unique_json_object)
             required = {'csv', 'asset', 'market_type', 'period_seconds', 'account_context'}
-            if (not isinstance(request, dict) or not required <= set(request) <= required | ({'horizon_seconds'} if dual_market else set()) or
+            if (not isinstance(request, dict) or not required <= set(request) <= required | ({'horizon_seconds', 'context_csv', 'context_period_seconds'} if dual_market else set()) or
                     request['account_context'] not in ('DEMO', 'REAL') or request['market_type'] != 'NORMAL'):
                 raise ValueError('invalid account context or unsupported market')
             if dual_market:
@@ -629,7 +668,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     from dual_market_research import analyze_research_csv
                 result = analyze_research_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'],
-                                              account_context=request['account_context'], horizon_seconds=request.get('horizon_seconds', 300))
+                                              account_context=request['account_context'], horizon_seconds=request.get('horizon_seconds', 300),
+                                              context_csv=request.get('context_csv'), context_period_seconds=request.get('context_period_seconds'))
             else:
                 if __package__:
                     from .candle_intelligence import analyze_csv
@@ -643,6 +683,26 @@ class Handler(BaseHTTPRequestHandler):
         result['account_context'] = request['account_context']
         result['account_verification'] = 'USER_CLAIM_UNVERIFIED'
         if dual_market:
+            pattern_history = self.server.pattern_history
+            result['pattern_history_status'] = 'DISABLED'
+            if pattern_history is not None:
+                try:
+                    counts = pattern_history.record_research(result, time.time())
+                    result['pattern_history_status'] = ('RECORDED' if counts['inserted'] or counts['events_added'] else
+                                                        'ALREADY_RECORDED' if counts['existing'] else 'NO_PATTERNS')
+                    result['pattern_history_counts'] = counts
+                except (sqlite3.Error, OSError, ValueError, TypeError):
+                    result['pattern_history_status'] = 'ERROR'
+            mtf_history = self.server.mtf_history
+            result['mtf_history_status'] = 'DISABLED'
+            if mtf_history is not None:
+                try:
+                    counts = mtf_history.record_research(result, time.time())
+                    result['mtf_history_status'] = ('RECORDED' if counts['inserted'] or counts['episodes_inserted'] or counts['events_added'] else
+                                                    'ALREADY_RECORDED' if counts['existing'] else 'NO_SNAPSHOTS')
+                    result['mtf_history_counts'] = counts
+                except (sqlite3.Error, OSError, ValueError, TypeError):
+                    result['mtf_history_status'] = 'ERROR'
             early_history = self.server.early_history
             result['early_history_status'] = 'DISABLED'
             if early_history is not None:
@@ -752,6 +812,8 @@ def main():
     parser.add_argument('--record-wait-decisions', action='store_true', help='opt in to separate private WAIT-decision transition history (no prices or outcomes)')
     parser.add_argument('--record-research-outcomes', action='store_true', help='opt in to private hypothetical research summaries (CSV SHA-256 and aggregate counts; never broker outcomes)')
     parser.add_argument('--record-early-research', action='store_true', help='opt in to private offline hypotheses (includes claimed reference price; not live signals)')
+    parser.add_argument('--record-mtf-research', action='store_true', help='opt in to private offline multi-timeframe snapshots (includes claimed OHLC; not signals)')
+    parser.add_argument('--record-pattern-research', action='store_true', help='opt in to private offline pattern lifecycle history (includes claimed OHLC; not signals)')
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error('port must be 1024..65535')
@@ -798,7 +860,27 @@ def main():
             early_history = EarlyResearchHistory(args.config_dir / 'early-research.sqlite3')
         except (ValueError, OSError, sqlite3.Error) as exc:
             raise SystemExit('Cannot initialize private early research history; check permissions and database.') from exc
-    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history), outcome_history, early_history)
+    mtf_history = None
+    if args.record_mtf_research:
+        try:
+            if __package__:
+                from .multi_timeframe_history import MultiTimeframeHistory
+            else:
+                from multi_timeframe_history import MultiTimeframeHistory
+            mtf_history = MultiTimeframeHistory(args.config_dir / 'multi-timeframe.sqlite3')
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise SystemExit('Cannot initialize private multi-timeframe history; check permissions and database.') from exc
+    pattern_history = None
+    if args.record_pattern_research:
+        try:
+            if __package__:
+                from .pattern_history import PatternHistory
+            else:
+                from pattern_history import PatternHistory
+            pattern_history = PatternHistory(args.config_dir / 'pattern-research.sqlite3')
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise SystemExit('Cannot initialize private pattern history; check permissions and database.') from exc
+    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history), outcome_history, early_history, mtf_history, pattern_history)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(str(args.config_dir / 'cert.pem'), str(args.config_dir / 'key.pem'))
