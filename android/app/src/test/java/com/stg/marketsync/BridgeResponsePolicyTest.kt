@@ -59,6 +59,15 @@ class BridgeResponsePolicyTest {
         assertEquals("INVALID", sync("INVALID", geometry = "BLANK_FRAME", estimate = false))
         assertEquals("UNKNOWN", sync("VERIFIED"))
     }
+    @Test fun chartSessionRequiresUuidTimeframeAndEligibleGeometry() {
+        val id = "12345678-1234-4abc-8def-123456789abc"
+        assertTrue(BridgeResponsePolicy.screenChartSessionAllowed(null, null, "INVALID"))
+        assertTrue(BridgeResponsePolicy.screenChartSessionAllowed(id, 60, "PARTIAL"))
+        assertFalse(BridgeResponsePolicy.screenChartSessionAllowed(id, null, "PARTIAL"))
+        assertFalse(BridgeResponsePolicy.screenChartSessionAllowed(id, 60, "INVALID"))
+        assertFalse(BridgeResponsePolicy.screenChartSessionAllowed(id, 61, "PARTIAL"))
+        assertFalse(BridgeResponsePolicy.screenChartSessionAllowed(id.uppercase(), 60, "PARTIAL"))
+    }
     @Test fun timeframeClaimsAreBoundedAndRequirePartialFrame() {
         assertTrue(BridgeResponsePolicy.screenTimeframeAllowed(null, "INVALID"))
         assertTrue(BridgeResponsePolicy.screenTimeframeAllowed(300, "PARTIAL"))

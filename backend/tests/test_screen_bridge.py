@@ -101,6 +101,39 @@ class ScreenBridgeTests(unittest.TestCase):
             self.s.screen_frame(frame(lease, 2, self.now + 1, timeframe_seconds=True), self.now + 1)
         self.assertEqual(self.s.status(self.now + 1)['screen_diagnostic']['status'], 'UNAVAILABLE')
 
+    def test_scoped_chart_session_and_timeframe_changes_revoke_lease(self):
+        session = '12345678-1234-4abc-8def-123456789abc'
+        lease = start(self.s, self.now)
+        result = self.s.screen_frame(frame(lease, 1, self.now, timeframe_seconds=60, chart_session=session), self.now)
+        context = result['screen_diagnostic']['chart_context']
+        self.assertEqual(context, {'status':'CLAIM_UNVERIFIED', 'session_claim':session, 'asset_claim':'EUR/USD',
+                                   'market_type_claim':'NORMAL', 'period_seconds_claim':60, 'account':'UNKNOWN', 'decision':'WAIT'})
+        self.assertEqual(result['signal'], 'WAIT')
+        self.assertEqual(self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)['screen_diagnostic']['chart_context']['status'], 'UNKNOWN')
+        with self.assertRaisesRegex(ValueError, 'context changed'):
+            self.s.screen_frame(frame(lease, 3, self.now + 2, timeframe_seconds=300, chart_session=session), self.now + 2)
+        self.assertEqual(self.s.status(self.now + 2)['screen_diagnostic']['status'], 'UNAVAILABLE')
+        lease = start(self.s, self.now + 2)
+        self.s.screen_frame(frame(lease, 4, self.now + 3, timeframe_seconds=60, chart_session=session), self.now + 3)
+        with self.assertRaisesRegex(ValueError, 'context changed'):
+            self.s.screen_frame(frame(lease, 5, self.now + 4, timeframe_seconds=60,
+                                      chart_session='12345678-1234-4abc-8def-123456789abd'), self.now + 4)
+        self.assertEqual(self.s.status(self.now + 4)['signal'], 'WAIT')
+
+    def test_invalid_chart_session_and_legacy_timeframe_conflicts_fail_closed(self):
+        session = '12345678-1234-4abc-8def-123456789abc'
+        for fields in ({'chart_session':session}, {'timeframe_seconds':60, 'chart_session':'bad'},
+                       {'timeframe_seconds':60, 'chart_session':session.upper()}):
+            state = State(); state.update(event(self.now), self.now); lease = start(state, self.now)
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                state.screen_frame(frame(lease, 1, self.now, **fields), self.now)
+            self.assertEqual(state.status(self.now)['screen_diagnostic']['status'], 'UNAVAILABLE')
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now, timeframe_seconds=60), self.now)
+        with self.assertRaisesRegex(ValueError, 'context changed'):
+            self.s.screen_frame(frame(lease, 2, self.now + 1, timeframe_seconds=300), self.now + 1)
+        self.assertEqual(self.s.status(self.now + 1)['signal'], 'WAIT')
+
     def test_four_hour_claim_is_unverified_ephemeral_and_still_wait(self):
         lease = start(self.s, self.now)
         result = self.s.screen_frame(frame(lease, 1, self.now, timeframe_seconds=14400), self.now)

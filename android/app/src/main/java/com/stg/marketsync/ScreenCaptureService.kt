@@ -64,10 +64,11 @@ class ScreenCaptureService : Service() {
     private val frameHealth = FrameHealth() // Worker thread only; sampled hashes never prove feed freshness.
     private val diagnosticRescan = DiagnosticRescan() // Worker only; no signal authority.
     private val chartLayout = ChartLayoutGuard() // Worker only; matching geometry is not source verification.
+    private val chartIdentity = ChartObservationIdentity() // Worker only; OCR agreement remains an unverified claim.
     private var hashGeneration = -1 // Reset change detection after every pause/resume.
     private var hashMarketRevision = -1L
     private val marketListener: (MarketState.Snapshot) -> Unit = {
-        workerHandler.post { diagnosticRescan.reset(); chartLayout.reset() }
+        workerHandler.post { diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset() }
         if (active && !paused && ScreenObservationState.current.status in setOf("PARTIAL", "MISSING", "INVALID"))
             ScreenObservationState.set(ScreenObservationState.Snapshot("RESYNC_REQUIRED", "Market observation changed; waiting for a fresh frame"))
     }
@@ -201,7 +202,7 @@ class ScreenCaptureService : Service() {
                     val locked = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
                     val interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
                     if (locked || !interactive) { main.post { fail("INTERRUPTED", "Screen locked or off") }; return@use }
-                    if (hashGeneration != rev) { frameHealth.reset(); diagnosticRescan.reset(); chartLayout.reset(); hashGeneration = rev }
+                    if (hashGeneration != rev) { frameHealth.reset(); diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); hashGeneration = rev }
                     // Do not inspect pixels unless the separately enabled accessibility monitor
                     // currently sees the selected package/header with an explicit market label.
                     // This is a safety restriction, not verification of the app or market.
@@ -209,11 +210,11 @@ class ScreenCaptureService : Service() {
                     val observed = market.value
                     if (hashMarketRevision != market.revision) {
                         if (hashMarketRevision >= 0) estimateInputs = null // Any revision could hide an intervening switch.
-                        frameHealth.reset(); diagnosticRescan.reset(); chartLayout.reset(); hashMarketRevision = market.revision
+                        frameHealth.reset(); diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); hashMarketRevision = market.revision
                     }
                     if (!ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this), observed.detection,
                             observed.type, observed.pair, observed.timestamp, System.currentTimeMillis(), allowOtc)) {
-                        diagnosticRescan.reset(); chartLayout.reset(); estimateInputs = null
+                        diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); estimateInputs = null
                         main.post { if (active && !paused && generation == rev) ScreenObservationState.set(
                             ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Explicit NORMAL market header not observed or OTC excluded; no pixels inspected.")) }
                         return@use
@@ -233,7 +234,7 @@ class ScreenCaptureService : Service() {
                         if (x % 32 == 0 && y % 32 == 0) hash = 31 * hash + rgb
                     }
                     if (pixels.all { it == pixels[0] }) {
-                        diagnosticRescan.reset(); chartLayout.reset(); estimateInputs = null
+                        diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); estimateInputs = null
                         pixels.fill(0)
                         main.post {
                             publishFrame(market, rev, now, ScreenObservationState.Snapshot("BLANK_FRAME", "Uniform selected region; no OCR or candidates", observedAt, 0, currentFrameId, if (ocrCrop == null && headerCrop == null) "DISABLED" else "NOT_SAMPLED"))
@@ -246,6 +247,10 @@ class ScreenCaptureService : Service() {
                     var contextStatus = if (headerCrop == null) "DISABLED" else "NOT_SAMPLED"
                     var contextConflict = false
                     var timeframeClaim: Int? = null
+                    var contextSampled = false
+                    var contextPair: String? = null
+                    var contextMarket: String? = null
+                    var contextPeriod: Int? = null
                     var ocrResult: OcrProvider.Result? = null
                     val result = try {
                         val area = ocrCrop
@@ -271,6 +276,7 @@ class ScreenCaptureService : Service() {
                                 }
                             }
                             val headerRegion = headerCrop; val timeframeRegion = timeframeCrop
+                            if (headerRegion != null && timeframeRegion != null) contextSampled = true
                             if (!ocrFailed && headerRegion != null && timeframeRegion != null) {
                                 try {
                                     val header = recognizeContextRegion(plane, width, height, headerRegion, "header", currentFrameId, observedAt)
@@ -279,9 +285,9 @@ class ScreenCaptureService : Service() {
                                     contextStatus = if (ocrFailed) "OCR_FAILED" else if (header.status == "OCR_ESTIMATE" && timeframe.status == "OCR_ESTIMATE") "OCR_ESTIMATE" else "OCR_UNKNOWN"
                                     contextConflict = OcrFieldParser.conflictsWithHeader(header.text, observed.pair, observed.type)
                                     val candidate = header.text?.let { MarketHeaderParser.parse(it) }
-                                    if (sendTimeframe && !ocrFailed && candidate != null && candidate.pair == observed.pair && candidate.type == observed.type &&
-                                        timeframe.status == "OCR_ESTIMATE") {
-                                        timeframeClaim = timeframe.text?.removeSuffix("m")?.toIntOrNull()?.times(60)
+                                    if (!ocrFailed && header.status == "OCR_ESTIMATE" && timeframe.status == "OCR_ESTIMATE") {
+                                        contextPair = candidate?.pair; contextMarket = candidate?.type
+                                        contextPeriod = timeframe.text?.removeSuffix("m")?.toIntOrNull()?.times(60)
                                             ?.takeIf { BridgeResponsePolicy.screenTimeframeAllowed(it, "PARTIAL") }
                                     }
                                     contextText = when {
@@ -299,12 +305,22 @@ class ScreenCaptureService : Service() {
                     } else chartLayout.observe(w, h, result.shapes)
                     if (layout.state in setOf("UNKNOWN", "CHANGED")) {
                         estimateInputs = null
-                        diagnosticRescan.reset()
+                        diagnosticRescan.reset(); chartIdentity.reset()
                     }
+                    val identity = if (contextSampled && layout.state in setOf("BASELINE", "STABLE_UNVERIFIED"))
+                        chartIdentity.observe(currentFrameId, now, SystemClock.elapsedRealtime(), contextPair, contextMarket, contextPeriod,
+                            observed.pair, observed.type)
+                    else ChartObservationIdentity.Result("UNKNOWN")
+                    val identityInvalid = contextSampled && identity.status in setOf("UNKNOWN", "INVALID", "CHANGED")
+                    if (identityInvalid) {
+                        estimateInputs = null; diagnosticRescan.reset(); chartLayout.reset()
+                    }
+                    if (sendTimeframe && identity.status == "CLAIM_UNVERIFIED") timeframeClaim = identity.periodSeconds
                     val inputs = estimateInputs
                     var estimatePayload: Map<String, String>? = null
                     var estimateNote = "Layout ${layout.state}: ${layout.reason}. "
-                    if (inputs != null && layout.state == "STABLE_UNVERIFIED") {
+                    if (inputs != null && layout.state == "STABLE_UNVERIFIED" &&
+                        (headerCrop == null || identity.status == "CLAIM_UNVERIFIED")) {
                         estimateInputs = null // One frame only; no reuse after chart scaling or switching.
                         if (now > estimateDeadline) {
                             estimateNote = "Manual scale expired before an eligible frame."
@@ -319,7 +335,7 @@ class ScreenCaptureService : Service() {
                                 "${estimate.status}: ${estimate.candles.size} candidates; last O=${last.open} H=${last.high} L=${last.low} C=${last.close}. User-claimed linear scale, not verified; candle time/closure UNKNOWN."
                         }
                     }
-                    val recheck = if (ocrCrop == null || ocrFailed || contextConflict || layout.state != "STABLE_UNVERIFIED" || result.status != "PARTIAL" || health.state == "UNCHANGED_UNVERIFIED") {
+                    val recheck = if (ocrCrop == null || ocrFailed || contextConflict || identityInvalid || layout.state != "STABLE_UNVERIFIED" || result.status != "PARTIAL" || health.state == "UNCHANGED_UNVERIFIED") {
                         diagnosticRescan.reset()
                         "WAIT: OCR, candidate geometry or frame freshness unavailable."
                     } else {
@@ -335,12 +351,15 @@ class ScreenCaptureService : Service() {
                         "Sampled crop unchanged for ${health.unchangedForMs} ms; feed freshness unknown, candidates cleared. A static market is not proof of a stalled feed.", observedAt, 0, currentFrameId, metadataOcr)
                     else if (contextConflict) ScreenObservationState.Snapshot("INVALID",
                         "OCR/accessibility market conflict; frame and estimate discarded. Both sources are unverified. WAIT.", observedAt, 0, currentFrameId, metadataOcr)
+                    else if (identityInvalid) ScreenObservationState.Snapshot("INVALID",
+                        "Chart identity ${identity.status}; scale and prior identity discarded. WAIT.", observedAt, 0, currentFrameId, metadataOcr)
                     else if (layout.state != "STABLE_UNVERIFIED") ScreenObservationState.Snapshot("INVALID",
                         "Layout ${layout.state}: ${layout.reason}. No estimate or candle identity; WAIT.", observedAt, 0, currentFrameId, metadataOcr)
                     else ScreenObservationState.Snapshot(result.status,
-                        "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. $contextText. Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
+                        "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. $contextText. Chart identity ${identity.status} (never verified). Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
                     val claimedPeriod = if (snapshot.status == "PARTIAL") timeframeClaim else null
-                    main.post { publishFrame(market, rev, now, snapshot, estimatePayload, claimedPeriod) }
+                    val sessionClaim = if (claimedPeriod != null) identity.sessionId else null
+                    main.post { publishFrame(market, rev, now, snapshot, estimatePayload, claimedPeriod, sessionClaim) }
                 }
             } catch (_: Exception) { main.post { if (active && generation == rev) fail("INTERRUPTED", "Frame processing failed") } }
         }, workerHandler)
@@ -372,7 +391,7 @@ class ScreenCaptureService : Service() {
     /** Runs on main. The market revision check and in-memory UI state commit share one lock. */
     private fun publishFrame(market: VersionedState.Capture<MarketState.Snapshot>, rev: Int,
                              acquiredAt: Long, snapshot: ScreenObservationState.Snapshot,
-                             estimate: Map<String, String>? = null, timeframeSeconds: Int? = null) {
+                             estimate: Map<String, String>? = null, timeframeSeconds: Int? = null, chartSession: String? = null) {
         val enabled = BridgeConfig.enabled(this)
         var published = false
         MarketState.ifCurrent(market) { latest ->
@@ -388,7 +407,7 @@ class ScreenCaptureService : Service() {
             (estimate != null || timeframeSeconds != null || snapshot.status != lastDiagnosticStatus || acquiredAt - lastDiagnosticSent >= 4000L)) {
             lastDiagnosticSent = acquiredAt; lastDiagnosticStatus = snapshot.status
             BackendBridge.submitScreenDiagnostics(this, market, snapshot.frameId, snapshot.observedAt,
-                snapshot.status, snapshot.candidates, snapshot.ocrStatus, estimate, timeframeSeconds) { message ->
+                snapshot.status, snapshot.candidates, snapshot.ocrStatus, estimate, timeframeSeconds, chartSession) { message ->
                 main.post {
                     if (active && !paused && generation == rev && ScreenObservationState.current.frameId == snapshot.frameId) {
                         MarketState.ifCurrent(market) { ScreenObservationState.set(snapshot.copy(detail = snapshot.detail + " " + message)) }

@@ -55,6 +55,10 @@ object BridgeResponsePolicy {
         }
     }
 
+    fun screenChartSessionAllowed(session: String?, seconds: Int?, geometry: String): Boolean =
+        session == null || (seconds != null && screenTimeframeAllowed(seconds, geometry) &&
+            session.matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")))
+
     fun screenTimeframeAllowed(seconds: Int?, geometry: String): Boolean =
         seconds == null || (geometry == "PARTIAL" && seconds in setOf(60, 180, 300, 900, 1800, 3600, 14400))
 

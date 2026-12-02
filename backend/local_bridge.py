@@ -152,6 +152,7 @@ class State:
                                  'generation':self.generation, 'asset':event['asset'], 'market_type':event['market_type'],
                                  'issued_at':now, 'expires_at':min(now + TTL, event['timestamp'] + TTL),
                                  'last_id':0, 'last_at':None, 'frame':None, 'rescan':None,
+                                 'period_claim':None, 'chart_session_claim':None,
                                  'tracker':ScreenCandleTracker(event['asset'], event['market_type'], None, 6)}
             return {'lease':self.screen_lease['id'], 'expires_at':self.screen_lease['expires_at'], 'state':'WAIT'}
 
@@ -175,8 +176,12 @@ class State:
         timeframe = request.get('timeframe_seconds') if has_timeframe else None
         invalid_timeframe = has_timeframe and (type(timeframe) is not int or timeframe not in (60, 180, 300, 900, 1800, 3600, 14400) or
                                                 request.get('geometry_status') != 'PARTIAL')
-        if (not isinstance(request, dict) or not keys <= set(request) <= keys | {'estimate', 'timeframe_seconds'} or
-                invalid_estimate or invalid_timeframe or
+        has_chart_session = isinstance(request, dict) and 'chart_session' in request
+        chart_session = request.get('chart_session') if has_chart_session else None
+        invalid_session = has_chart_session and (not has_timeframe or not isinstance(chart_session, str) or
+                          re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', chart_session) is None)
+        if (not isinstance(request, dict) or not keys <= set(request) <= keys | {'estimate', 'timeframe_seconds', 'chart_session'} or
+                invalid_estimate or invalid_timeframe or invalid_session or
                 not isinstance(request['lease'], str) or re.fullmatch(r'[0-9a-f]{32}', request['lease']) is None or
                 type(request['frame_id']) is not int or not 1 <= request['frame_id'] <= 2**53 or
                 type(request['observed_at_ms']) is not int or not 0 < request['observed_at_ms'] <= 2**53 or
@@ -206,6 +211,14 @@ class State:
                     (lease['last_at'] is not None and observed_at <= lease['last_at'])):
                 self.screen_lease = None
                 raise ValueError('stale or replayed screen claim')
+            # Bind only unverified claims to this revocable lease. Any change
+            # breaks continuity instead of mixing timeframes or chart sessions.
+            if ((has_timeframe and lease['period_claim'] is not None and timeframe != lease['period_claim']) or
+                    (has_chart_session and lease['chart_session_claim'] is not None and chart_session != lease['chart_session_claim'])):
+                self.screen_lease = None
+                raise ValueError('screen chart context changed; new lease required')
+            if has_timeframe: lease['period_claim'] = timeframe
+            if has_chart_session: lease['chart_session_claim'] = chart_session
             lease['last_id'], lease['last_at'] = request['frame_id'], observed_at
             self.screen_last_at = observed_at
             if request['geometry_status'] != 'PARTIAL':
@@ -214,7 +227,11 @@ class State:
                               'expires_at':min(observed_at + 6, lease['expires_at']),
                               'geometry_status':request['geometry_status'], 'candidates':request['candidates'],
                               'ocr_status':request['ocr_status'], 'estimate_processed':estimate is not None,
-                              'timeframe_processed':has_timeframe}
+                              'timeframe_processed':has_timeframe,
+                              'chart_context':({'status':'CLAIM_UNVERIFIED', 'session_claim':chart_session,
+                                                'asset_claim':lease['asset'], 'market_type_claim':lease['market_type'],
+                                                'period_seconds_claim':timeframe, 'account':'UNKNOWN', 'decision':'WAIT'}
+                                               if has_chart_session else {'status':'UNKNOWN', 'decision':'WAIT'})}
             # The unanchored tracker retains only watermarks, never prices; no
             # candle identity, interval or closure is invented from frame time.
             tracker_evidence = None
