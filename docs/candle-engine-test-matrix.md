@@ -1,5 +1,11 @@
 # Candle engine test matrix
 
+## Core-engine continuation — OPEN
+
+`AxisPriceEstimateTest.kt` exercises synthetic OCR labels plus actual color-extractor geometry, same-frame bracketing and unverified result, and rejects stale, changed, missing, clipped or extrapolated inputs. `test_live_geometry_integration.py` and HTTPS `test_geometry_association_https_to_tracker_and_eligibility` exercise a synthetic Android-format axis claim through the actual bridge, check unverified provenance, BLOCK for live modules/history and WAIT/K3 BLOCKED, and verify no research-history writer is called. These are separate synthetic stages, not a real Android-to-bridge device test or proof of candle identity/closure. Existing tests cover scope, gaps, replay, malformed OHLC, OTC and diagnostic ticket races.
+
+Local: 294 Python tests and four frontend suites passed; compile, syntax and diff checks passed. [Phone CI](https://github.com/DROBON/STG/actions/runs/46930428427) and [Android CI](https://github.com/DROBON/STG/actions/runs/46930428424) passed at `7d8dcc95b450b313251bb7804625cc221c20bbb0`, including 72 Kotlin tests, debug build, lint and artifact verification. Follow-up HTTPS test changes require new phone CI. Verified source, verified closed candles, actual eligible live analysis and genuine K3 remain NOT IMPLEMENTED/BLOCKED.
+
 ## Remaining-blockers sprint traceability — OPEN
 
 | Requirement | Implementation and verification | Remaining |

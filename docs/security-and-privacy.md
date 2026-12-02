@@ -8,7 +8,7 @@ Detection history is **off by default**. If explicitly enabled on the bridge com
 
 ## Axis diagnostics privacy boundary
 
-The separate optional axis OCR region requires the existing explicit ML Kit metrics consent. Recognized label values and positions are processed transiently on the capture worker and retained only for a short consistency baseline; they are not written to disk, logged or sent to the bridge. They can still reveal sensitive information if the wrong crop is selected, and memory erasure, SDK telemetry and device/network behavior are not independently verified. No new data collection is mandatory. See [screen observation](screen-observation.md).
+The separate optional axis OCR region requires the existing explicit ML Kit metrics consent. Recognized label values and positions are processed transiently on the capture worker and retained only for a short consistency baseline; they are not written to disk, logged or sent to the bridge. A further opt-in can calculate same-frame estimated OHLC and display it locally; a separate transport opt-in sends the last estimate and its unverified source claim to the pinned bridge for an immediate response. The values are sensitive and are not persisted by this path, but can be visible to local processes with sufficient access. The selected region can reveal sensitive information, and memory erasure, SDK telemetry and device/network behavior are not independently verified. No new data collection is mandatory. See [screen observation](screen-observation.md).
 
 ## Focused review for this continuation (not an independent audit)
 

@@ -488,12 +488,12 @@ class TlsIntegrationTests(unittest.TestCase):
                                                                 'revision':status['observation_revision']})
         self.assertEqual(code, 200)
         segment = '12345678-1234-4abc-8def-123456789abc'
-        def submit(i):
+        def submit(i, **extra):
             time.sleep(0.01)
             body = {'lease':start['lease'], 'frame_id':i, 'observed_at_ms':int(time.time()*1000),
                     'geometry_status':'PARTIAL', 'candidates':2, 'ocr_status':'NOT_SAMPLED',
                     'geometry_association':{'frame_id':i, 'segment_id':segment, 'capture_generation':2,
-                                            'elapsed_ms':i*1000, 'samples':i}}
+                                            'elapsed_ms':i*1000, 'samples':i}, **extra}
             return self.call('POST', '/api/screen/frame', body)
         code, one = submit(2); self.assertEqual(code, 200)
         self.assertEqual(one['status']['screen_diagnostic']['geometry_tracking']['reason'], 'FIRST_DELIVERED_FRAME')
@@ -504,10 +504,20 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(diagnostic['research_eligibility']['indicators']['status'], 'BLOCK')
         self.assertEqual(diagnostic['research_eligibility']['history']['status'], 'BLOCK')
         self.assertEqual(two['status']['signal'], 'WAIT')
-        code, gap = submit(5); self.assertEqual(code, 200)
+        estimate = {'open':'1.20','high':'1.30','low':'1.10','close':'1.25'}
+        code, axis = submit(4, estimate=estimate, estimate_source='OCR_AXIS_UNVERIFIED'); self.assertEqual(code, 200)
+        result = axis['status']; diagnostic = result['screen_diagnostic']
+        self.assertEqual(result['signal'], 'WAIT')
+        self.assertEqual((result['k3']['status'], result['k3']['performed']), ('BLOCKED', False))
+        self.assertEqual(diagnostic['single_frame_research']['input_context']['scale_source_claim'], 'OCR_AXIS_UNVERIFIED')
+        self.assertEqual(diagnostic['research_eligibility']['candidate_validation']['scale'], 'OCR_AXIS_CLIENT_CLAIM_UNVERIFIED')
+        self.assertTrue(all(diagnostic['research_eligibility'][key]['status'] == 'BLOCK' for key in
+                            ('indicators', 'pattern_lifecycle', 'zones', 'multi_timeframe', 'history')))
+        self.assertNotIn('1.25', json.dumps(self.server.state.screen_lease, default=str))
+        code, gap = submit(6); self.assertEqual(code, 200)
         self.assertEqual(gap['status']['screen_diagnostic']['geometry_tracking']['reason'], 'DELIVERY_GAP')
         code, later = self.call('GET', '/api/status'); self.assertEqual(code, 200)
-        self.assertEqual(later['status']['screen_diagnostic']['geometry_tracking']['frame_id'], 5)
+        self.assertEqual(later['status']['screen_diagnostic']['geometry_tracking']['frame_id'], 6)
         self.assertEqual(later['status']['screen_diagnostic']['single_frame_research']['status'], 'UNKNOWN')
         for history in histories:
             history.record_research.assert_not_called()
