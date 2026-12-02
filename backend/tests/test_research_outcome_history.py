@@ -54,7 +54,9 @@ class ResearchOutcomeHistoryTests(unittest.TestCase):
         self.history.record_research(real_report, self.now)  # old/no account is UNKNOWN
         self.history.record_research({**real_report, 'account_context':'DEMO'}, self.now)
         self.history.record_research({**real_report, 'account_context':'REAL'}, self.now)
-        self.assertEqual(len(self.history.recent()), 6)
+        self.assertEqual(len(self.history.recent()), 2)  # default cannot combine account partitions
+        with self.assertRaises(ValueError): self.history.recent(account_context=None)
+        with self.assertRaises(ValueError): self.history.recent(account_context='ALL')
         for account in ('UNKNOWN', 'DEMO', 'REAL'):
             rows = self.history.recent(account_context=account)
             self.assertEqual(len(rows), 2)

@@ -272,17 +272,19 @@ class ResearchOutcomeHistory:
             db.execute('DELETE FROM research_outcomes WHERE id NOT IN (SELECT id FROM research_outcomes ORDER BY id DESC LIMIT ?)', (MAX_RECORDS,))
         return {'inserted': inserted, 'existing': len(rows) - inserted}
 
-    def recent(self, limit=30, category=None, account_context=None):
+    def recent(self, limit=30, category=None, account_context='UNKNOWN'):
+        # The default is the legacy UNKNOWN partition, never all accounts.
+        # A caller must explicitly select one partition for every read.
         if (type(limit) is not int or not 1 <= limit <= 100 or (category is not None and category not in self.CATEGORIES) or
-                (account_context is not None and account_context not in ('UNKNOWN', 'DEMO', 'REAL'))):
+                account_context not in ('UNKNOWN', 'DEMO', 'REAL')):
             raise ValueError('invalid outcome filter')
         if category is not None and category != 'HYPOTHETICAL_BACKTEST':
             return []  # No authenticated broker or observational outcome producer exists.
         now = time.time()
         with self.lock, closing(self._connect()) as db:
             rows = db.execute('SELECT record_key,recorded_at,input_digest,asset,market_type,period_seconds,fold_index,test_start,test_end,correct,incorrect,draw,record_digest '
-                              ' ,account_context FROM research_outcomes WHERE recorded_at >= ? AND (? IS NULL OR account_context = ?) ORDER BY id DESC LIMIT ?',
-                              (now - MAX_AGE, account_context, account_context, limit)).fetchall()
+                              ' ,account_context FROM research_outcomes WHERE recorded_at >= ? AND account_context = ? ORDER BY id DESC LIMIT ?',
+                              (now - MAX_AGE, account_context, limit)).fetchall()
         fields = ('recorded_at','input_sha256','asset_claim','market_type_claim','period_seconds','fold_index','test_start','test_end','correct','incorrect','draw')
         result = []
         for row in rows:
