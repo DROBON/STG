@@ -49,6 +49,7 @@ class ScreenCaptureService : Service() {
     private var sendTimeframe = false
     private var lastDiagnosticSent = 0L // Main thread; metadata transport is separately opted in.
     private var lastDiagnosticStatus = ""
+    private var lastPublishedAt = 0L // Main-thread monotonic acquisition time, not candle time.
     private var ocrCrop: FloatArray? = null
     private var headerCrop: FloatArray? = null
     private var timeframeCrop: FloatArray? = null
@@ -93,6 +94,14 @@ class ScreenCaptureService : Service() {
                     if (sendDiagnostics) BackendBridge.invalidateScreenDiagnostics()
                     if (ScreenObservationState.current.status in setOf("PARTIAL", "MISSING"))
                         ScreenObservationState.set(ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Selected supported market header not currently observed; old results discarded"))
+                }
+                val current = ScreenObservationState.current
+                if (current.frameId > 0 && current.status in setOf("PARTIAL", "MISSING", "INVALID", "UNCHANGED_UNVERIFIED", "BLANK_FRAME") &&
+                    ScreenObservationPolicy.publishedFrameStale(lastPublishedAt, SystemClock.elapsedRealtime())) {
+                    generation++; lastPublishedAt = 0L; estimateInputs = null
+                    if (sendDiagnostics) BackendBridge.invalidateScreenDiagnostics()
+                    workerHandler.post { diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset() }
+                    ScreenObservationState.set(ScreenObservationState.Snapshot("STALE", "No recent published frame; prior observation discarded. Fresh chart, scale and identity required; WAIT."))
                 }
                 if (SystemClock.elapsedRealtime() - lastFrame > 10000) { fail("INTERRUPTED", "No readable frames; permission must be requested again"); return }
             }
@@ -349,7 +358,7 @@ class ScreenCaptureService : Service() {
                         "${check.status}: ${check.reason}"
                     }
                     val newest = result.shapes.lastOrNull()
-                    val geometry = if (newest == null) "No candidate" else "Last color=${newest.direction}, range=${newest.bottom - newest.top + 1}px, body=${newest.bodyBottom - newest.bodyTop + 1}px, upper=${newest.bodyTop - newest.top}px, lower=${newest.bottom - newest.bodyBottom}px, clipped=${newest.clipped}, completion=${newest.completion}"
+                    val geometry = if (newest == null) "No candidate" else "Last candidate crop-relative bounds=(${newest.left},${newest.top},${newest.right},${newest.bottom}), body y=${newest.bodyTop}..${newest.bodyBottom}, color=${newest.direction}, range=${newest.bottom - newest.top + 1}px, upper=${newest.bodyTop - newest.top}px, lower=${newest.bottom - newest.bodyBottom}px, clipped=${newest.clipped}, completion=${newest.completion}"
                     val unchanged = health.state == "UNCHANGED_UNVERIFIED"
                     val metadataOcr = if (ocrFailed) "OCR_FAILED" else if (ocrCrop != null) ocrResult?.status ?: "NOT_SAMPLED" else contextStatus
                     val snapshot = if (unchanged) ScreenObservationState.Snapshot("UNCHANGED_UNVERIFIED",
@@ -361,7 +370,7 @@ class ScreenCaptureService : Service() {
                     else if (layout.state != "STABLE_UNVERIFIED") ScreenObservationState.Snapshot("INVALID",
                         "Layout ${layout.state}: ${layout.reason}. No estimate or candle identity; WAIT.", observedAt, 0, currentFrameId, metadataOcr)
                     else ScreenObservationState.Snapshot(result.status,
-                        "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. $contextText. Chart identity ${identity.status} (never verified). Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
+                        "Frame $currentFrameId · consented screen capture, source unverified · chart crop screen bounds=($l,$t,$rgt,$bot), $w × $h; $geometry; sampled change=${health.state}. $ocrText. $contextText. Chart identity ${identity.status} (never verified). Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
                     val claimedPeriod = if (snapshot.status == "PARTIAL") timeframeClaim else null
                     val sessionClaim = if (claimedPeriod != null) identity.sessionId else null
                     main.post { publishFrame(market, rev, now, snapshot, estimatePayload, claimedPeriod, sessionClaim) }
@@ -404,6 +413,7 @@ class ScreenCaptureService : Service() {
                 latest.pair, latest.timestamp, System.currentTimeMillis(), allowOtc)
             if (ScreenObservationPolicy.mayPublish(active, paused, rev, generation, market.revision, market.revision, eligible) &&
                 SystemClock.elapsedRealtime() - acquiredAt in 0L..5000L) {
+                lastPublishedAt = acquiredAt
                 ScreenObservationState.set(snapshot)
                 published = true
             }

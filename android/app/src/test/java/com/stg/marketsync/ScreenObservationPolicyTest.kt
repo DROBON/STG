@@ -20,6 +20,13 @@ class ScreenObservationPolicyTest {
         assertFalse(inspect(false)); assertFalse(inspect(true)); assertFalse(inspect(true, "UNKNOWN"))
         assertFalse(inspect(true, "OTC", 16001)); assertTrue(inspect(false, "NORMAL"))
     }
+    @Test fun publishedFrameExpiresOnMonotonicAgeOrClockReversal() {
+        assertFalse(ScreenObservationPolicy.publishedFrameStale(1000, 1000))
+        assertFalse(ScreenObservationPolicy.publishedFrameStale(1000, 6000))
+        assertTrue(ScreenObservationPolicy.publishedFrameStale(1000, 6001))
+        assertTrue(ScreenObservationPolicy.publishedFrameStale(1000, 999))
+        assertTrue(ScreenObservationPolicy.publishedFrameStale(0, 1000))
+    }
     @Test fun pausedStoppedChangedOrStaleResultsCannotPublish() {
         fun publish(active: Boolean = true, paused: Boolean = false, g: Int = 1, currentG: Int = 1,
                     rev: Long = 2, currentRev: Long = 2, eligible: Boolean = true) =

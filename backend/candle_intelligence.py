@@ -81,6 +81,10 @@ class ScreenCandleTracker:
         self.asset, self.market_type, self.period = asset, market_type, period
         self.max_frame_age = max_frame_age_seconds
         self.last_frame_id, self.last_frame_time = 0, None
+        # Keep the accepted candle-start watermark across invalidation. A
+        # fresh frame must not resurrect a previously superseded candle when
+        # the current segment was cleared by a bad observation.
+        self.last_candle_start = None
         self.current = None
         self.epoch = 0
         self.stream_id = secrets.token_hex(16)
@@ -135,6 +139,8 @@ class ScreenCandleTracker:
             # chart. Fresh frame arrival alone must not revive an old bar claim.
             if seen >= end + dt.timedelta(seconds=self.period):
                 return self._invalidate('CANDLE_OBSERVATION_TOO_OLD')
+            if self.last_candle_start is not None and bar['t'] < self.last_candle_start:
+                return self._invalidate('OUT_OF_ORDER_CANDLE')
             previous = self.current
             if previous is not None:
                 if scale != previous['scale']:
@@ -165,6 +171,7 @@ class ScreenCandleTracker:
             identity = f'{self.stream_id}:{self.epoch}:{self.asset}:{self.market_type}:{self.period}:{bar["t"].isoformat()}'
             self.current = {'bar': bar, 'scale': scale, 'closure': closure, 'frame_id': frame_id,
                             'observed_at': seen, 'identity': identity}
+            self.last_candle_start = bar['t']
             return {'status': 'TRACKING', 'decision': 'WAIT', 'classification': 'SCREEN_ESTIMATED',
                     'identity': identity, 'identity_status': 'UNVERIFIED_CLAIM', 'frame_id': frame_id,
                     'observed_at': seen.isoformat(), 'start_claim': bar['t'].isoformat(), 'period_seconds': self.period,

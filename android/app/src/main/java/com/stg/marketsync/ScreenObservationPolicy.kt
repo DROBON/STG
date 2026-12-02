@@ -12,6 +12,10 @@ object ScreenObservationPolicy {
                                observedAt: Long, now: Long, allowOtc: Boolean): Boolean =
         mayInspect(enabled, detection, marketType, pair, observedAt, now)
 
+    /** Monotonic age of the last published frame, not proof of market freshness. */
+    fun publishedFrameStale(acquiredAt: Long, now: Long): Boolean =
+        acquiredAt <= 0 || now < acquiredAt || now - acquiredAt > 5000L
+
     fun mayPublish(active: Boolean, paused: Boolean, capturedGeneration: Int, generation: Int,
                    capturedRevision: Long, revision: Long, stillEligible: Boolean): Boolean =
         active && !paused && capturedGeneration == generation && capturedRevision == revision && stillEligible

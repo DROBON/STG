@@ -133,6 +133,29 @@ class ScreenCandleTrackerTests(unittest.TestCase):
         gap = frame(5, 121, start='2026-01-01T00:02:00Z')
         self.assertEqual(run(self.tracker, gap)['reason'], 'MISSING_OR_OVERLAPPING_CANDLE')
 
+    def test_accepted_candle_watermark_survives_invalid_segment_and_rejects_aba(self):
+        tracker = ScreenCandleTracker('EUR/USD', 'NORMAL', 60, 5)
+        newer = frame(1, 61, start='2026-01-01T00:01:00Z', market_type='NORMAL')
+        accepted = run(tracker, newer)
+        self.assertEqual(accepted['status'], 'TRACKING')
+        self.assertEqual(run(tracker, frame(2, 62, start='2026-01-01T00:01:00Z',
+                                             market_type='NORMAL', scale_id='changed'))['reason'], 'SCALE_CHANGED_RECALIBRATION_REQUIRED')
+        old = frame(3, 63, market_type='NORMAL', closure='CLOSED_CLAIM')
+        self.assertEqual(run(tracker, old)['reason'], 'OUT_OF_ORDER_CANDLE')
+        self.assertIsNone(tracker.candle_gate_evidence())
+        self.assertEqual(run(tracker, frame(4, 64, start='2026-01-01T00:01:00Z', market_type='NORMAL'))['status'], 'TRACKING')
+        self.assertNotEqual(accepted['identity'], tracker.current['identity'])
+        self.assertEqual(tracker.current['closure'], 'FORMING')
+        self.assertEqual(tracker.candle_gate_evidence().quality, 'UNVERIFIED')
+
+    def test_invalid_future_start_does_not_poison_accepted_candle_watermark(self):
+        tracker = ScreenCandleTracker('EUR/USD', 'NORMAL', 60, 5)
+        self.assertEqual(run(tracker, frame(1, 1, market_type='NORMAL'))['status'], 'TRACKING')
+        future = frame(2, 2, start='2026-01-01T00:02:00Z', market_type='NORMAL')
+        self.assertEqual(run(tracker, future)['reason'], 'CANDLE_TIME_OR_CLOSURE_CONFLICT')
+        self.assertEqual(run(tracker, frame(3, 3, market_type='NORMAL'))['status'], 'TRACKING')
+        self.assertEqual(tracker.current['bar']['t'].isoformat(), '2026-01-01T00:00:00+00:00')
+
     def test_bad_time_alignment_ohlc_and_session_isolation(self):
         self.assertEqual(run(self.tracker, frame(1, 1, start='2026-01-01T00:00:01Z'))['reason'], 'MALFORMED_OR_INVALID_CANDLE')
         self.assertEqual(run(self.tracker, frame(2, 2, high='.8'))['reason'], 'MALFORMED_OR_INVALID_CANDLE')
