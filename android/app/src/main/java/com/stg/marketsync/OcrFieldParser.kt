@@ -9,7 +9,7 @@ object OcrFieldParser {
     data class TextEstimate(val text: String, val confidence: Float?)
     private const val THRESHOLD = 0.90f
     private const val MAX_AGE_MS = 5000L
-    private val timeframe = Regex("^(?:1|3|5|15|30|60)[mM]$")
+    private val timeframe = Regex("^(?:(?:1|3|5|15|30|60|240)[mM]|4[hH])$")
     private val countdown = Regex("^(?:[0-5]?[0-9]):[0-5][0-9]$")
     private val number = Regex("^[0-9]{1,8}(?:\\.[0-9]{1,8})?$")
     private val percent = Regex("^([0-9]{1,3}(?:\\.[0-9]{1,2})?)%$")
@@ -67,9 +67,9 @@ object OcrFieldParser {
             pair = if (header != null && market != null) estimate(market.pair, header, observedAtMs) else unknown(observedAtMs),
             marketType = if (header != null && market != null) estimate(market.type, header, observedAtMs) else unknown(observedAtMs),
             price = if (price != null && priceValue != null) estimate(priceValue, price, observedAtMs) else unknown(observedAtMs),
-            timeframe = if (tf != null && timeframe.matches(tf.text)) estimate(tf.text.lowercase(), tf, observedAtMs) else unknown(observedAtMs),
+            timeframe = if (tf != null && timeframe.matches(tf.text)) estimate(if (tf.text.equals("4h", ignoreCase = true)) "240m" else tf.text.lowercase(), tf, observedAtMs) else unknown(observedAtMs),
             countdown = if (timer != null && countdown.matches(timer.text)) estimate(timer.text, timer, observedAtMs) else unknown(observedAtMs),
-            expiry = if (expiry != null && timeframe.matches(expiry.text)) estimate(expiry.text.lowercase(), expiry, observedAtMs) else unknown(observedAtMs),
+            expiry = if (expiry != null && timeframe.matches(expiry.text)) estimate(if (expiry.text.equals("4h", ignoreCase = true)) "240m" else expiry.text.lowercase(), expiry, observedAtMs) else unknown(observedAtMs),
             payout = if (payout != null && payoutValue != null) estimate(payoutValue, payout, observedAtMs) else unknown(observedAtMs)
         )
     }

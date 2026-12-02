@@ -21,7 +21,7 @@ object BubblePresentation {
         val whenSeen = if (fresh) java.time.Instant.ofEpochMilli(input.timestamp).toString() else "—"
         return Display(
             compact = if (recognized && input.type == "OTC") "$pair · BLOCKED · WAIT" else "$pair · UNVERIFIED · WAIT",
-            expanded = "$pair\n$note\nWAIT · No verified price\nData: $dataStatus · $source\nQuality / expiry: UNAVAILABLE\nBackend: ${input.backend}\nTimestamp: $whenSeen\nLong-press to close",
+            expanded = "$pair\n$note\nAccount: UNKNOWN · unverified\nWAIT · No verified price\nData: $dataStatus · $source\nQuality / expiry: UNAVAILABLE\nBackend: ${input.backend}\nTimestamp: $whenSeen\nLong-press to close",
             notification = "$note · ${input.backend}"
         )
     }

@@ -35,12 +35,14 @@ const vm = require('node:vm');
   const outList = {children: [], replaceChildren() { this.children = []; }, append(child) { this.children.push(child); }};
   const change = {};
   const filter = {value: 'HYPOTHETICAL_BACKTEST', addEventListener: (name, cb) => { change[name] = cb; }};
+  const accountChange = {};
+  const account = {value:'UNKNOWN', addEventListener:(name, cb) => { accountChange[name] = cb; }};
   const listeners2 = {};
   const doc2 = {hidden: false, getElementById: id => ({'history-status':status, 'history-list':list,
-    'outcome-status':outStatus, 'outcome-list':outList, 'outcome-filter':filter})[id] || null,
+    'outcome-status':outStatus, 'outcome-list':outList, 'outcome-filter':filter, 'outcome-account':account})[id] || null,
     createElement: () => ({textContent: ''}), addEventListener: (name, cb) => { (listeners2[name] ||= []).push(cb); }};
   const hypothetical = {classification:'HYPOTHETICAL_BACKTEST', broker_outcome:false, source_identity:'USER_CSV_UNVERIFIED',
-    verification:'NOT_AUTHENTICATED', recorded_at:1767225600, asset_claim:'EUR/USD', market_type_claim:'OTC',
+    verification:'NOT_AUTHENTICATED', account_context:'UNKNOWN', recorded_at:1767225600, asset_claim:'EUR/USD', market_type_claim:'OTC',
     period_seconds:60, fold_index:0, correct:3, incorrect:2, draw:1};
   let category = 'HYPOTHETICAL_BACKTEST';
   const ctx2 = {document:doc2, AbortController, Date, Number, setTimeout:()=>1, clearTimeout:()=>{}, setInterval:()=>{},
@@ -50,6 +52,9 @@ const vm = require('node:vm');
   vm.runInNewContext(fs.readFileSync(__dirname + '/history.js', 'utf8'), ctx2);
   await tick();
   assert.equal(outList.children.length, 1); assert.match(outList.children[0].textContent, /HYPOTHETICAL only/);
+  account.value = 'REAL'; accountChange.change(); await tick();
+  assert.equal(outList.children.length, 0); // UNKNOWN records cannot appear as REAL.
+  account.value = 'UNKNOWN'; accountChange.change(); await tick();
   category = filter.value = 'VERIFIED_BROKER_OUTCOME'; change.change(); await tick();
   assert.equal(outList.children.length, 0); assert.match(outStatus.textContent, /No records/);
   doc2.hidden = true; listeners2.visibilitychange.forEach(fn => fn());

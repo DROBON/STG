@@ -211,7 +211,7 @@ class ScreenCaptureService : Service() {
                             observed.type, observed.pair, observed.timestamp, System.currentTimeMillis(), allowOtc)) {
                         diagnosticRescan.reset()
                         main.post { if (active && !paused && generation == rev) ScreenObservationState.set(
-                            ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Selected supported market header not observed or OTC not opted in; no pixels inspected.")) }
+                            ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Explicit NORMAL market header not observed or OTC excluded; no pixels inspected.")) }
                         return@use
                     }
                     if (image.width != width || image.height != height) { main.post { fail("RESYNC_REQUIRED", "Capture size changed") }; return@use }

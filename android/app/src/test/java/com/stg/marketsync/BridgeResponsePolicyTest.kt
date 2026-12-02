@@ -46,6 +46,8 @@ class BridgeResponsePolicyTest {
     @Test fun timeframeClaimsAreBoundedAndRequirePartialFrame() {
         assertTrue(BridgeResponsePolicy.screenTimeframeAllowed(null, "INVALID"))
         assertTrue(BridgeResponsePolicy.screenTimeframeAllowed(300, "PARTIAL"))
+        assertTrue(BridgeResponsePolicy.screenTimeframeAllowed(14400, "PARTIAL"))
+        assertFalse(BridgeResponsePolicy.screenTimeframeAllowed(14400, "INVALID"))
         assertFalse(BridgeResponsePolicy.screenTimeframeAllowed(300, "INVALID"))
         assertFalse(BridgeResponsePolicy.screenTimeframeAllowed(301, "PARTIAL"))
         assertFalse(BridgeResponsePolicy.screenTimeframeAllowed(-1, "PARTIAL"))

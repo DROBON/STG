@@ -50,6 +50,42 @@ class DualResearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'OTC_MARKET_BLOCKED'):
             analyze_csv(dataset(), 'EUR/USD', 'OTC', 60, '2026-01-02T00:00:00Z')
 
+    def test_personal_account_claim_rejects_mismatched_csv_rows_and_otc(self):
+        rows = dataset(5, kind='NORMAL').replace('timeframe_seconds', 'timeframe_seconds,account_context')
+        lines = rows.splitlines()
+        rows = '\n'.join([lines[0]] + [line + (',REAL' if i == 2 else ',DEMO') for i, line in enumerate(lines[1:])])
+        report = analyze_research_csv(rows, 'EUR/USD', 'NORMAL', 60, '2026-01-02T00:00:00Z', account_context='DEMO')
+        self.assertEqual(report['counts']['INVALID'], 1)
+        self.assertEqual(report['counts']['ANALYZED'], 4)
+        self.assertEqual(report['cycles'][2]['reason'], 'row account context mismatch')
+        self.assertEqual(report['cycles'][3]['market_research']['prior_contiguous_candles'], 0)
+        self.assertEqual(report['signal'], 'BLOCK')
+        with self.assertRaises(ValueError):
+            analyze_research_csv(dataset(), 'EUR/USD', 'OTC', 60, '2026-01-02T00:00:00Z', account_context='DEMO')
+        with self.assertRaises(ValueError):
+            analyze_research_csv(rows, 'EUR/USD', 'NORMAL', 60, '2026-01-02T00:00:00Z', account_context='UNKNOWN')
+        with self.assertRaises(ValueError):
+            analyze_research_csv(rows, 'USD/MXN', 'NORMAL', 60, '2026-01-02T00:00:00Z', account_context='DEMO')
+        with self.assertRaises(ValueError):
+            analyze_research_csv(rows, 'EUR/USD', 'NORMAL', 120, '2026-01-02T00:00:00Z', account_context='DEMO')
+
+    def test_real_technical_history_is_causal_and_never_uses_otc_engine(self):
+        short = run(dataset(35, kind='NORMAL'), 'NORMAL')
+        longer = run(dataset(40, kind='NORMAL'), 'NORMAL')
+        self.assertEqual(short['cycles'], longer['cycles'][:35])
+        technical = short['cycles'][-1]['market_research']['technical']
+        self.assertEqual(technical['bars'], 35)
+        self.assertEqual(technical['signal'], 'BLOCK')
+        self.assertEqual(technical['calibration_status'], 'NOT_CALIBRATED')
+        self.assertIsNotNone(technical['ema_20'])
+        self.assertIsNotNone(technical['macd'])
+        self.assertIsNone(technical['ema_50'])
+        otc = run(dataset(35), 'OTC')
+        self.assertNotIn('technical', otc['cycles'][-1]['market_research'])
+        gap = run(dataset(35, kind='NORMAL', gap=30), 'NORMAL')
+        self.assertEqual(gap['cycles'][-1]['market_research']['technical']['bars'], 5)
+        self.assertIsNone(gap['cycles'][-1]['market_research']['technical']['ema_9'])
+
     def test_pattern_followup_keeps_market_replays_isolated_and_blocked(self):
         rows = ('datetime,open,high,low,close\n'
                 '2026-01-01T00:00:00Z,1.2,1.3,.9,1.0\n'
@@ -195,11 +231,15 @@ class DualResearchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'candles.csv'
             path.write_text(dataset(2), encoding='utf-8')
-            args = [sys.executable, 'backend/candle_replay.py', str(path), '--asset', 'EUR/USD', '--market-type', 'OTC', '--period-seconds', '60', '--as-of', '2026-01-02T00:00:00Z']
+            args = [sys.executable, 'backend/candle_replay.py', str(path), '--asset', 'EUR/USD', '--market-type', 'OTC', '--period-seconds', '60', '--as-of', '2026-01-02T00:00:00Z', '--account-context', 'DEMO']
             legacy = subprocess.run(args, capture_output=True, text=True)
             self.assertNotEqual(legacy.returncode, 0)
+            self.assertNotEqual(subprocess.run(args + ['--dual-market-research'], capture_output=True, text=True).returncode, 0)
+            path.write_text(dataset(5, kind='NORMAL'))
+            args[args.index('OTC')] = 'NORMAL'
             result = subprocess.run(args + ['--dual-market-research'], capture_output=True, text=True, check=True)
-            self.assertEqual(json.loads(result.stdout)['engine_id'], 'OTC_RESEARCH')
+            self.assertEqual(json.loads(result.stdout)['engine_id'], 'REAL_RESEARCH')
+            self.assertEqual(json.loads(result.stdout)['account_context'], 'DEMO')
             self.assertEqual(json.loads(result.stdout)['signal'], 'BLOCK')
 
     def test_dual_gate_parser_fails_closed(self):

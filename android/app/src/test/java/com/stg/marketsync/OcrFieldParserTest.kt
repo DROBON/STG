@@ -25,6 +25,9 @@ class OcrFieldParserTest {
     @Test fun typedRecognizerReturnsOnlyAllowlistedFreshFields() {
         assertEquals("EUR/USD OTC", OcrFieldParser.selectRecognized("header", "eur/usd (otc)", .95f, 1000, 1001))
         assertEquals("5m", OcrFieldParser.selectRecognized("timeframe", "5M", .95f, 1000, 1001))
+        assertEquals("240m", OcrFieldParser.selectRecognized("timeframe", "4H", .95f, 1000, 1001))
+        assertEquals("240m", OcrFieldParser.selectRecognized("timeframe", "240m", .95f, 1000, 1001))
+        assertNull(OcrFieldParser.selectRecognized("timeframe", "4h", .89f, 1000, 1001))
         assertEquals("1.234", OcrFieldParser.selectRecognized("price", " 1.234 ", .95f, 1000, 1001))
         assertNull(OcrFieldParser.selectRecognized("header", "EUR/USD", .95f, 1000, 1001))
         assertNull(OcrFieldParser.selectRecognized("header", "EUR/USD OTC account 123", .95f, 1000, 1001))

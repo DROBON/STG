@@ -6,10 +6,10 @@
   let requestVersion = 0;
   let controller = null;
   function clear(message) { list.replaceChildren(); status.textContent = message; }
-  document.getElementById('replay-market').addEventListener('change', () => {
+  for (const id of ['replay-market', 'replay-account', 'replay-asset', 'replay-period', 'replay-file']) document.getElementById(id).addEventListener('change', () => {
     requestVersion++;
     if (controller) controller.abort();
-    clear('Market claim changed; prior import cleared.');
+    clear('Account or market claim changed; prior import cleared.');
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
@@ -31,16 +31,21 @@
       const asset = document.getElementById('replay-asset').value.trim();
       const period = Number(document.getElementById('replay-period').value);
       const market = document.getElementById('replay-market').value;
-      if (!['NORMAL', 'OTC'].includes(market) || !file || file.size > 100000 || !/^[A-Z]{3}\/[A-Z]{3,4}$/.test(asset) || !Number.isInteger(period) || period < 1 || period > 86400) throw new Error('invalid input');
+      const account = document.getElementById('replay-account').value;
+      if (market !== 'NORMAL' || !['DEMO', 'REAL'].includes(account) || !file || file.size > 100000 ||
+          !['EUR/USD','GBP/USD','USD/JPY','AUD/USD','USD/CAD','USD/CHF','NZD/USD','EUR/JPY'].includes(asset) ||
+          ![60,180,300,900,1800,3600,14400].includes(period)) throw new Error('invalid input');
       const csv = await file.text();
       if (document.hidden || version !== requestVersion) return;
       const response = await fetch('/api/dashboard/market-research', {method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: current.signal,
-        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({csv, asset, market_type: market, period_seconds: period})});
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({csv, asset, market_type: market, period_seconds: period, account_context:account})});
       if (!response.ok) throw new Error('replay unavailable');
       const data = (await response.json()).research;
       if (document.hidden || version !== requestVersion) return;
       if (!data || data.signal !== 'BLOCK' || data.source_status !== 'UNVERIFIED_IMPORT' || data.market_type_claim !== market ||
-          data.engine_id !== (market === 'OTC' ? 'OTC_RESEARCH' : 'REAL_RESEARCH') || !Array.isArray(data.cycles) || !data.counts) throw new Error('invalid response');
+          data.account_context !== account || data.account_verification !== 'USER_CLAIM_UNVERIFIED' ||
+          data.asset_claim !== asset || data.timeframe_seconds !== period ||
+          data.engine_id !== 'REAL_RESEARCH' || !Array.isArray(data.cycles) || !data.counts) throw new Error('invalid response');
       list.replaceChildren();
       for (const cycle of data.cycles.slice(0, 2000)) {
         const line = document.createElement('li');
@@ -49,6 +54,8 @@
         const gates = Array.isArray(cycle.dual_critical_gates) ? cycle.dual_critical_gates.map(g => `${String(g.id).slice(0, 40)}: ${String(g.status).slice(0, 15)}`).join(', ') : '';
         const context = cycle.context;
         const causal = cycle.causal_context;
+        const technical = cycle.market_research && cycle.market_research.technical;
+        const fmt = value => typeof value === 'number' && Number.isFinite(value) ? value.toPrecision(6) : 'INSUFFICIENT';
         const events = causal && Array.isArray(causal.events) ? causal.events.map(e => String(e.kind).slice(0, 40)).join(', ') : '';
         line.textContent = `${cycle.timestamp || 'Unknown time'} · ${cycle.cycle || 'INVALID'} · BLOCK · ${cycle.reason || ''}` +
           (meta ? ` · ${meta.direction} · body ${meta.body} · upper/lower wick ${meta.upper_wick}/${meta.lower_wick}` : '') +
@@ -56,6 +63,8 @@
           (causal ? ` · prior-pivot context ${causal.status} · range ${causal.range_regime} · zones ${Array.isArray(causal.zones) ? causal.zones.length : 0}` : '') +
           (events ? ` · unconfirmed events: ${events}` : '') +
           (cycle.market_research ? ` · prior sample ${Number(cycle.market_research.prior_contiguous_candles) || 0} · NOT CALIBRATED` : '') +
+          (technical && technical.status === 'HISTORICAL_UNVERIFIED' && technical.signal === 'BLOCK' ?
+            ` · EMA 9/20/50/200 ${fmt(technical.ema_9)}/${fmt(technical.ema_20)}/${fmt(technical.ema_50)}/${fmt(technical.ema_200)} · RSI ${fmt(technical.rsi_14)} · ATR ${fmt(technical.atr_14_wilder)} · ADX ${fmt(technical.adx_14_wilder)}` : '') +
           (names ? ` · unconfirmed: ${names}` : '') + (gates ? ` · research gates: ${gates}` : '');
         list.append(line);
       }
@@ -71,7 +80,7 @@
         ERROR: 'Research outcome history could not be saved.'
       };
       const historyMessage = historyMessages[data.outcome_history_status] || 'Research outcome history status unavailable.';
-      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. ${historyMessage} Not live, not trading advice.`;
+      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${account} (user claim) · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. ${historyMessage} Not live, not trading advice.`;
     } catch (_) {
       if (!document.hidden && version === requestVersion) clear('Import failed or unavailable. Verify CSV, market claim, size, pair and timeframe.');
     } finally {

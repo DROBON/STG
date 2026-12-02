@@ -145,7 +145,7 @@ class State:
         with self.lock:
             event = self.event
             if (request['instance'] != self._instance or request['revision'] != self.observation_revision or
-                    event is None or not event['asset'] or not 0 <= now - event['timestamp'] <= TTL or
+                    event is None or not event['asset'] or event['market_type'] != 'NORMAL' or not 0 <= now - event['timestamp'] <= TTL or
                     self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision)['provenance_status'] != 'CLIENT_CLAIM'):
                 raise ValueError('market observation unavailable or changed')
             self.screen_lease = {'id':secrets.token_hex(16), 'revision':self.observation_revision,
@@ -173,7 +173,7 @@ class State:
                 invalid_estimate = True
         has_timeframe = isinstance(request, dict) and 'timeframe_seconds' in request
         timeframe = request.get('timeframe_seconds') if has_timeframe else None
-        invalid_timeframe = has_timeframe and (type(timeframe) is not int or timeframe not in (60, 180, 300, 900, 1800, 3600) or
+        invalid_timeframe = has_timeframe and (type(timeframe) is not int or timeframe not in (60, 180, 300, 900, 1800, 3600, 14400) or
                                                 request.get('geometry_status') != 'PARTIAL')
         if (not isinstance(request, dict) or not keys <= set(request) <= keys | {'estimate', 'timeframe_seconds'} or
                 invalid_estimate or invalid_timeframe or
@@ -355,7 +355,8 @@ class State:
         lifecycle = self.decisions.update(now=now, generation=self.generation, revision=self.observation_revision,
                                           asset=asset, market_type=kind, claimed_at=event['timestamp'] if event else now,
                                           provenance_status=gate_report['provenance_status'])
-        return {'state': 'WAIT', 'signal': 'WAIT', 'reason': reason, 'gate_evaluation': gate_report,
+        return {'state': 'WAIT', 'signal': 'WAIT', 'reason': reason, 'account_context':'UNKNOWN',
+                'account_verification':'UNAVAILABLE', 'gate_evaluation': gate_report,
                 'decision_lifecycle': lifecycle,
                 'decision_history_status': 'DISABLED' if self.decisions.history is None else ('ERROR' if self.decisions.history_error else 'ENABLED'),
                 'generation': self.generation, 'observation_revision': self.observation_revision, 'observation_instance': self._instance,
@@ -522,7 +523,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/':
             name = 'dashboard.html' if self.server.session_valid(self.current_session()) else 'login.html'
             self.static_file(name, 'text/html; charset=utf-8'); return
-        if path in ('/dashboard.css', '/dashboard.js', '/history.js', '/candle-replay.js'):
+        if path in ('/dashboard.css', '/dashboard.js', '/history.js', '/candle-replay.js', '/risk-preview.js'):
             self.static_file(path[1:], 'text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8'); return
         if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/wait-history', '/api/dashboard/outcomes'):
             if self.headers.get('Origin') is not None and not self.valid_origin():
@@ -569,19 +570,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def outcome_history_response(self):
         try:
-            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
-            if set(query) - {'category'} or any(len(v) != 1 for v in query.values()):
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, strict_parsing=True, max_num_fields=2)
+            if set(query) - {'category', 'account_context'} or any(len(v) != 1 for v in query.values()):
                 raise ValueError('invalid filter')
             category = query.get('category', [None])[0]
             # Validate filters even if history is disabled.
             allowed = {'VERIFIED_BROKER_OUTCOME', 'UNVERIFIED_OBSERVATION', 'HYPOTHETICAL_BACKTEST', 'UNKNOWN_OUTCOME'}
             if category is not None and category not in allowed:
                 raise ValueError('invalid category')
+            account = query.get('account_context', [None])[0]
+            if account is not None and account not in ('DEMO', 'REAL', 'UNKNOWN'):
+                raise ValueError('invalid account context')
         except ValueError:
             self.reply(400, {'error': 'invalid outcome filter'}); return
         history = self.server.outcome_history
         try:
-            rows = history.recent(category=category) if history is not None else []
+            rows = history.recent(category=category, account_context=account) if history is not None else []
         except (sqlite3.Error, OSError, ValueError):
             self.reply(503, {'error': 'outcome history unavailable'}); return
         self.reply(200, {'enabled': history is not None, 'outcomes': rows})
@@ -594,23 +598,27 @@ class Handler(BaseHTTPRequestHandler):
             if len(self.headers.get_all('Content-Type', [])) != 1 or self.headers.get_content_type() != 'application/json':
                 raise ValueError('invalid request')
             request = json.loads(self.bounded_body(128000).decode('utf-8'), object_pairs_hook=unique_json_object)
-            if not isinstance(request, dict) or set(request) != {'csv', 'asset', 'market_type', 'period_seconds'}:
-                raise ValueError('invalid request fields')
+            if (not isinstance(request, dict) or set(request) != {'csv', 'asset', 'market_type', 'period_seconds', 'account_context'} or
+                    request['account_context'] not in ('DEMO', 'REAL') or request['market_type'] != 'NORMAL'):
+                raise ValueError('invalid account context or unsupported market')
             if dual_market:
                 if __package__:
                     from .dual_market_research import analyze_research_csv
                 else:
                     from dual_market_research import analyze_research_csv
-                result = analyze_research_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'])
+                result = analyze_research_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'], account_context=request['account_context'])
             else:
                 if __package__:
                     from .candle_intelligence import analyze_csv
                 else:
                     from candle_intelligence import analyze_csv
-                result = analyze_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'])
+                result = analyze_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'], account_context=request['account_context'])
         except (ValueError, TypeError, UnicodeError, OverflowError, csv.Error, RecursionError):
             message = 'Invalid import, unsupported market, or limits exceeded.' if dual_market else 'Invalid import, unsupported market, or limits exceeded. OTC is blocked.'
             self.reply(400, {'error': message}); return
+        # User-selected account is a claim, not broker-verified identity.
+        result['account_context'] = request['account_context']
+        result['account_verification'] = 'USER_CLAIM_UNVERIFIED'
         if dual_market:
             history = self.server.outcome_history
             result['outcome_history_status'] = 'DISABLED'
@@ -625,10 +633,33 @@ class Handler(BaseHTTPRequestHandler):
                     result['outcome_history_status'] = 'ERROR'
         self.reply(200, {'research': result})
 
+    def risk_preview(self):
+        if not self.valid_origin() or not self.server.session_valid(self.current_session()):
+            self.reply(403, {'error':'session and same origin required'}); return
+        try:
+            if len(self.headers.get_all('Content-Type', [])) != 1 or self.headers.get_content_type() != 'application/json':
+                raise ValueError('invalid request')
+            request = json.loads(self.bounded_body(40000).decode('utf-8'), object_pairs_hook=unique_json_object)
+            keys = {'account_context','market_type','asset','calendar_csv','before_minutes','after_minutes',
+                    'balance','risk_percent','max_risk_percent','loss_per_unit','daily_loss','daily_loss_limit',
+                    'consecutive_losses','loss_limit','cooldown_remaining_minutes'}
+            if not isinstance(request, dict) or set(request) != keys:
+                raise ValueError('invalid fields')
+            if __package__:
+                from .risk_controls import preview
+            else:
+                from risk_controls import preview
+            result = preview(**request, now=dt.datetime.now(dt.timezone.utc).isoformat())
+        except (ValueError, TypeError, UnicodeError, OverflowError, csv.Error, RecursionError):
+            self.reply(400, {'error':'Invalid risk preview or manual calendar.'}); return
+        self.reply(200, {'risk_preview':result})
+
     def do_POST(self):
         if not self.valid_host():
             self.reply(403, {'error': 'invalid host'}); return
         path = urlsplit(self.path).path
+        if path == '/api/dashboard/risk-preview':
+            self.risk_preview(); return
         if path == '/api/dashboard/candle-replay':
             self.candle_replay(); return
         if path == '/api/dashboard/market-research':

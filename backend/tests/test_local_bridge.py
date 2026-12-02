@@ -252,7 +252,7 @@ class TlsIntegrationTests(unittest.TestCase):
             _, headers, _ = self.login(); cookie = headers['Set-Cookie'].split(';', 1)[0]
             origin = f'https://127.0.0.1:{self.server.server_port}'
             auth = {'Cookie':cookie, 'Origin':origin, 'Content-Type':'application/json'}
-            payload = {'csv':dataset(50), 'asset':'EUR/USD', 'market_type':'OTC', 'period_seconds':60}
+            payload = {'csv':dataset(50, kind='NORMAL'), 'asset':'EUR/USD', 'market_type':'NORMAL', 'period_seconds':60, 'account_context':'DEMO'}
             before = self.server.state.status()
             status, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)
             self.assertEqual(status, 200)
@@ -262,7 +262,15 @@ class TlsIntegrationTests(unittest.TestCase):
             status, response = self.call('GET', '/api/outcomes?category=HYPOTHETICAL_BACKTEST')
             self.assertEqual(status, 200); self.assertTrue(response['enabled'])
             self.assertEqual(len(response['outcomes']), 2)
-            self.assertTrue(all(r['classification'] == 'HYPOTHETICAL_BACKTEST' and not r['broker_outcome'] for r in response['outcomes']))
+            self.assertTrue(all(r['classification'] == 'HYPOTHETICAL_BACKTEST' and not r['broker_outcome'] and r['account_context'] == 'DEMO' for r in response['outcomes']))
+            self.assertEqual(len(self.call('GET', '/api/outcomes?category=HYPOTHETICAL_BACKTEST&account_context=DEMO')[1]['outcomes']), 2)
+            self.assertEqual(self.call('GET', '/api/outcomes?category=HYPOTHETICAL_BACKTEST&account_context=REAL')[1]['outcomes'], [])
+            self.assertEqual(self.call('GET', '/api/outcomes?account_context=UNKNOWN')[1]['outcomes'], [])
+            self.assertEqual(self.call('GET', '/api/outcomes?account_context=BAD')[0], 400)
+            payload['account_context'] = 'REAL'
+            self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)[0], 200)
+            self.assertEqual(len(self.call('GET', '/api/outcomes?category=HYPOTHETICAL_BACKTEST&account_context=REAL')[1]['outcomes']), 2)
+            self.assertEqual(len(self.call('GET', '/api/outcomes?category=HYPOTHETICAL_BACKTEST&account_context=DEMO')[1]['outcomes']), 2)
             self.assertEqual(self.call('GET', '/api/outcomes?category=VERIFIED_BROKER_OUTCOME')[1]['outcomes'], [])
             self.assertEqual(self.call('GET', '/api/outcomes?category=BAD')[0], 400)
             self.assertEqual(self.call('GET', '/api/outcomes?category=UNKNOWN_OUTCOME&category=UNKNOWN_OUTCOME')[0], 400)
@@ -458,11 +466,38 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(self.server.state.status()['observation_revision'], before)
         self.assertEqual(self.server.state.status()['signal'], 'WAIT')
 
+    def test_manual_risk_preview_https_is_scoped_ephemeral_and_wait_only(self):
+        from backend.tests.test_risk_controls import args
+        path = '/api/dashboard/risk-preview'
+        payload = args(); del payload['now']  # Server owns the evaluation time.
+        headers = {'Origin':f'https://127.0.0.1:{self.server.server_port}', 'Content-Type':'application/json'}
+        self.assertEqual(self.raw_call('POST', path, json.dumps(payload), headers)[0], 403)
+        _, login_headers, _ = self.login(); headers['Cookie'] = login_headers['Set-Cookie'].split(';', 1)[0]
+        self.assertEqual(self.raw_call('POST', path, json.dumps(payload), {**headers, 'Origin':'https://evil.example'})[0], 403)
+        before = self.server.state.status()
+        code, _, raw = self.raw_call('POST', path, json.dumps(payload), headers)
+        self.assertEqual(code, 200)
+        result = json.loads(raw)['risk_preview']
+        self.assertEqual((result['decision'], result['news_status']), ('WAIT', 'NEWS_DATA_UNAVAILABLE'))
+        self.assertEqual(result['account_context'], 'DEMO')
+        self.assertEqual(result['position_calculator']['max_units_floor'], '40')
+        payload['market_type'] = 'OTC'
+        self.assertEqual(self.raw_call('POST', path, json.dumps(payload), headers)[0], 400)
+        payload['market_type'] = 'NORMAL'; payload['account_context'] = 'UNKNOWN'
+        self.assertEqual(self.raw_call('POST', path, json.dumps(payload), headers)[0], 400)
+        payload['account_context'] = 'REAL'; payload['risk_percent'] = '99'
+        code, _, raw = self.raw_call('POST', path, json.dumps(payload), headers)
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw)['risk_preview']['decision'], 'BLOCK')
+        after = self.server.state.status()
+        self.assertEqual(after['observation_revision'], before['observation_revision'])
+        self.assertEqual(after['signal'], 'WAIT')
+
     def test_historical_replay_is_authenticated_and_cannot_activate_signal(self):
         path = '/api/dashboard/candle-replay'
         origin = f'https://127.0.0.1:{self.server.server_port}'
         data = {'csv': 'datetime,open,high,low,close\n2026-01-01T00:00:00Z,1,2,0.5,1.1\n',
-                'asset': 'EUR/USD', 'market_type': 'NORMAL', 'period_seconds': 60}
+                'asset': 'EUR/USD', 'market_type': 'NORMAL', 'period_seconds': 60, 'account_context':'DEMO'}
         body = json.dumps(data)
         headers = {'Origin': origin, 'Content-Type': 'application/json'}
         self.assertEqual(self.raw_call('POST', path, body, headers)[0], 403)
@@ -483,7 +518,7 @@ class TlsIntegrationTests(unittest.TestCase):
         path = '/api/dashboard/market-research'
         origin = f'https://127.0.0.1:{self.server.server_port}'
         data = {'csv': 'datetime,open,high,low,close\n2026-01-01T00:00:00Z,1,2,0.5,1.1\n',
-                'asset': 'EUR/USD', 'market_type': 'OTC', 'period_seconds': 60}
+                'asset': 'EUR/USD', 'market_type': 'NORMAL', 'period_seconds': 60, 'account_context':'DEMO'}
         headers = {'Origin': origin, 'Content-Type': 'application/json'}
         self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 403)
         _, result, _ = self.login(); headers['Cookie'] = result['Set-Cookie'].split(';', 1)[0]
@@ -491,13 +526,20 @@ class TlsIntegrationTests(unittest.TestCase):
         code, _, raw = self.raw_call('POST', path, json.dumps(data), headers)
         self.assertEqual(code, 200)
         result = json.loads(raw)['research']
-        self.assertEqual(result['engine_id'], 'OTC_RESEARCH')
-        self.assertEqual(result['classification_status'], 'OTC_UNVERIFIED')
+        self.assertEqual(result['engine_id'], 'REAL_RESEARCH')
+        self.assertEqual(result['classification_status'], 'REAL_MARKET_UNVERIFIED')
+        self.assertEqual(result['account_context'], 'DEMO')
         self.assertEqual(result['candle_walk_forward']['status'], 'INSUFFICIENT_SAMPLE')
         self.assertEqual(len(result['input_utf8_sha256']), 64)
         self.assertEqual(result['signal'], 'BLOCK')
         self.assertEqual(self.server.state.status()['signal'], 'WAIT')
+        data['market_type'] = 'OTC'
+        self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 400)
         data['market_type'] = 'UNKNOWN'
+        self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 400)
+        data['market_type'] = 'NORMAL'; data['account_context'] = 'UNKNOWN'
+        self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 400)
+        del data['account_context']
         self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 400)
 
     def test_walk_forward_research_over_https_cannot_change_live_wait(self):
@@ -508,7 +550,7 @@ class TlsIntegrationTests(unittest.TestCase):
         start = datetime(2020, 1, 1, tzinfo=timezone.utc)
         rows = ['datetime,open,high,low,close']
         rows += [f'{(start + timedelta(minutes=i)).isoformat()},1,1.5,.5,{".8" if i % 2 else "1.2"}' for i in range(45)]
-        data = {'csv': '\n'.join(rows), 'asset':'EUR/USD', 'market_type':'OTC', 'period_seconds':60}
+        data = {'csv': '\n'.join(rows), 'asset':'EUR/USD', 'market_type':'NORMAL', 'period_seconds':60, 'account_context':'DEMO'}
         code, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(data), headers)
         self.assertEqual(code, 200)
         research = json.loads(raw)['research']

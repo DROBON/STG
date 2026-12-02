@@ -186,7 +186,7 @@ class ResearchOutcomeHistory:
         self.lock = threading.Lock()
         with closing(self._connect()) as db, db:
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version > 1:
+            if version > 2:
                 raise ValueError('unsupported outcome database version')
             if version == 0:
                 if db.execute("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall():
@@ -202,6 +202,8 @@ class ResearchOutcomeHistory:
                         ('input_digest','TEXT',1,0), ('asset','TEXT',1,0), ('market_type','TEXT',1,0),
                         ('period_seconds','INTEGER',1,0), ('fold_index','INTEGER',1,0), ('test_start','INTEGER',1,0),
                         ('test_end','INTEGER',1,0), ('correct','INTEGER',1,0), ('incorrect','INTEGER',1,0), ('draw','INTEGER',1,0), ('record_digest','TEXT',1,0)]
+            if version == 2:
+                expected.append(('account_context','TEXT',1,0))
             objects = db.execute("SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
             if objects != [('table','research_outcomes')] or [(r[1],r[2],r[3],r[5]) for r in cols] != expected:
                 raise ValueError('unexpected outcome database schema')
@@ -210,6 +212,11 @@ class ResearchOutcomeHistory:
                       for i in indexes if i[2] == 1]
             if ('record_key',) not in unique:
                 raise ValueError('missing outcome uniqueness constraint')
+            # Migrate only the validated original schema; old records have unknown
+            # account context and can never be counted as demo or real.
+            if version < 2:
+                db.execute("ALTER TABLE research_outcomes ADD COLUMN account_context TEXT NOT NULL DEFAULT 'UNKNOWN'")
+                db.execute('PRAGMA user_version = 2')
 
     def _connect(self):
         return sqlite3.connect(self.path, timeout=2)
@@ -227,9 +234,11 @@ class ResearchOutcomeHistory:
             raise ValueError('invalid outcome time or report')
         digest, asset, market = report.get('input_utf8_sha256'), report.get('asset_claim'), report.get('market_type_claim')
         period, walk = report.get('timeframe_seconds'), report.get('candle_walk_forward')
+        account = report.get('account_context', 'UNKNOWN')
         if (report.get('engine_version') != 'candle-research-0.1' or report.get('signal') != 'BLOCK' or report.get('source_status') != 'UNVERIFIED_IMPORT' or
             report.get('research_only') is not True or not isinstance(digest, str) or re.fullmatch(r'[0-9a-f]{64}', digest) is None or
             not isinstance(asset, str) or re.fullmatch(r'[A-Z]{3}/[A-Z]{3,4}', asset) is None or
+            account not in ('UNKNOWN', 'DEMO', 'REAL') or (account != 'UNKNOWN' and market != 'NORMAL') or
             market not in ('NORMAL', 'OTC') or report.get('engine_id') != ('REAL_RESEARCH' if market == 'NORMAL' else 'OTC_RESEARCH') or
             type(period) is not int or not 1 <= period <= 86400 or not isinstance(walk, dict) or
             not isinstance(walk.get('folds'), list) or len(walk['folds']) > 200):
@@ -248,32 +257,36 @@ class ResearchOutcomeHistory:
             # Include method version and fold bounds: no collisions across engines/markets.
             fold_hash = hashlib.sha256(json.dumps(fold, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
             identity = f'candle-walk-forward-v1|{digest}|{asset}|{market}|{period}|{index}|{fold_hash}'
+            if account != 'UNKNOWN': identity += f'|account={account}'
             key = hashlib.sha256(identity.encode('ascii')).hexdigest()
             row = (key, float(now), digest, asset, market, period, index, *interval,
                    counts['correct'], counts['incorrect'], counts['draw'])
-            rows.append((*row, self._digest(row)))
+            checksum = self._digest(row if account == 'UNKNOWN' else (*row, account))
+            rows.append((*row, checksum, account))
         with self.lock, closing(self._connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             db.executemany('INSERT OR IGNORE INTO research_outcomes(record_key,recorded_at,input_digest,asset,market_type,'
-                           'period_seconds,fold_index,test_start,test_end,correct,incorrect,draw,record_digest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', rows)
+                           'period_seconds,fold_index,test_start,test_end,correct,incorrect,draw,record_digest,account_context) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', rows)
             inserted = db.total_changes
             db.execute('DELETE FROM research_outcomes WHERE recorded_at < ?', (now - MAX_AGE,))
             db.execute('DELETE FROM research_outcomes WHERE id NOT IN (SELECT id FROM research_outcomes ORDER BY id DESC LIMIT ?)', (MAX_RECORDS,))
         return {'inserted': inserted, 'existing': len(rows) - inserted}
 
-    def recent(self, limit=30, category=None):
-        if type(limit) is not int or not 1 <= limit <= 100 or (category is not None and category not in self.CATEGORIES):
+    def recent(self, limit=30, category=None, account_context=None):
+        if (type(limit) is not int or not 1 <= limit <= 100 or (category is not None and category not in self.CATEGORIES) or
+                (account_context is not None and account_context not in ('UNKNOWN', 'DEMO', 'REAL'))):
             raise ValueError('invalid outcome filter')
         if category is not None and category != 'HYPOTHETICAL_BACKTEST':
             return []  # No authenticated broker or observational outcome producer exists.
         now = time.time()
         with self.lock, closing(self._connect()) as db:
             rows = db.execute('SELECT record_key,recorded_at,input_digest,asset,market_type,period_seconds,fold_index,test_start,test_end,correct,incorrect,draw,record_digest '
-                              'FROM research_outcomes WHERE recorded_at >= ? ORDER BY id DESC LIMIT ?', (now - MAX_AGE, limit)).fetchall()
+                              ' ,account_context FROM research_outcomes WHERE recorded_at >= ? AND (? IS NULL OR account_context = ?) ORDER BY id DESC LIMIT ?',
+                              (now - MAX_AGE, account_context, account_context, limit)).fetchall()
         fields = ('recorded_at','input_sha256','asset_claim','market_type_claim','period_seconds','fold_index','test_start','test_end','correct','incorrect','draw')
         result = []
         for row in rows:
-            key, stamp, digest, asset, market, period, fold, start, end, correct, incorrect, draw, checksum = row
+            key, stamp, digest, asset, market, period, fold, start, end, correct, incorrect, draw, checksum, account = row
             if (not isinstance(key, str) or re.fullmatch(r'[0-9a-f]{64}', key) is None or
                 type(stamp) not in (int, float) or not math.isfinite(stamp) or not 0 <= stamp <= now or
                 not isinstance(digest, str) or re.fullmatch(r'[0-9a-f]{64}', digest) is None or
@@ -281,9 +294,10 @@ class ResearchOutcomeHistory:
                 market not in ('NORMAL', 'OTC') or type(period) is not int or not 1 <= period <= 86400 or
                 any(type(v) is not int or not 0 <= v < 2000 for v in (fold,start,end,correct,incorrect,draw)) or
                 end < start or correct + incorrect + draw > end - start + 1 or
-                not isinstance(checksum, str) or checksum != self._digest(row[:-1])):
+                account not in ('UNKNOWN', 'DEMO', 'REAL') or (account != 'UNKNOWN' and market != 'NORMAL') or
+                not isinstance(checksum, str) or checksum != self._digest(row[:-2] if account == 'UNKNOWN' else (*row[:-2], account))):
                 raise ValueError('corrupt research outcome')
-            result.append({**dict(zip(fields, row[1:-1])), 'classification':'HYPOTHETICAL_BACKTEST',
+            result.append({**dict(zip(fields, row[1:-2])), 'account_context':account, 'classification':'HYPOTHETICAL_BACKTEST',
                            'source_identity':'USER_CSV_UNVERIFIED', 'verification':'NOT_AUTHENTICATED',
                            'integrity':'LOCAL_CHECKSUM_NOT_AUTHENTICATION', 'method':'candle-walk-forward-v1', 'broker_outcome':False})
         return result

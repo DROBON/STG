@@ -43,7 +43,7 @@ object BridgeResponsePolicy {
         } catch (_: Exception) { false }
     }
     fun screenTimeframeAllowed(seconds: Int?, geometry: String): Boolean =
-        seconds == null || (geometry == "PARTIAL" && seconds in setOf(60, 180, 300, 900, 1800, 3600))
+        seconds == null || (geometry == "PARTIAL" && seconds in setOf(60, 180, 300, 900, 1800, 3600, 14400))
 
     fun screenRescanAllowed(state: String?, classification: String?, baseline: Long, frame: Long,
                             expectedBaseline: Long, expectedFrame: Long): Boolean =

@@ -20,17 +20,27 @@ class RealMarketResearch:
     engine_id = 'REAL_RESEARCH'
     market_type = 'NORMAL'
 
-    def enrich(self, cycle, prior):
-        # No externally calibrated real-market model or signal candidates.
+    def enrich(self, cycle, prior, period):
+        # Only the contiguous NORMAL-claim import in this invocation is used.
+        # This is descriptive research, not independently verified real data.
+        if __package__:
+            from .indicators import technical_snapshot
+        else:
+            from indicators import technical_snapshot
+        bars = []
+        for item in (prior + [cycle])[-500:]:
+            m = item['microstructure']
+            bars.append((dt.datetime.fromisoformat(item['timestamp']), *(float(m[k]) for k in ('open','high','low','close'))))
+        technical = technical_snapshot(bars, period, bars[-1][0] + dt.timedelta(seconds=period))
         return {'status': 'UNVERIFIED_IMPORT', 'prior_contiguous_candles': len(prior),
-                'calibration_status': 'NOT_CALIBRATED', 'direction_candidate': None}
+                'technical':technical, 'calibration_status': 'NOT_CALIBRATED', 'direction_candidate': None}
 
 
 class OtcMarketResearch:
     engine_id = 'OTC_RESEARCH'
     market_type = 'OTC'
 
-    def enrich(self, cycle, prior):
+    def enrich(self, cycle, prior, period):
         # Descriptive statistics only; never reuse Real history or infer probabilities.
         recent = prior[-30:]
         ratios = [Decimal(c['microstructure']['body_range_ratio']) for c in recent
@@ -159,7 +169,7 @@ def candle_walk_forward(cycles, period, train_size=30, test_size=10, min_trainin
             'limitations': 'Unverified imported bars and market claims; hypothetical outcomes only. Next-open fill assumes zero latency, spread, fees, slippage and payout. No broker, trade, live signal, accuracy guarantee or profitability claim.'}
 
 
-def analyze_research_csv(csv_text, asset, market_type, period, as_of=None):
+def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, account_context=None):
     if market_type == 'NORMAL':
         engine = RealMarketResearch()
     elif market_type == 'OTC':
@@ -168,14 +178,16 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None):
         raise ValueError('MARKET_NOT_VERIFIED')
     with localcontext() as context:
         context.prec = 60
-        report = _analyze_csv(csv_text, asset, market_type, period, as_of, allow_otc_research=True)
+        if account_context is not None and market_type != 'NORMAL':
+            raise ValueError('OTC_MARKET_BLOCKED')
+        report = _analyze_csv(csv_text, asset, market_type, period, as_of, allow_otc_research=True, account_context=account_context)
         prior = []
         for cycle in report['cycles']:
             if cycle['cycle'] != 'ANALYZED':
                 prior.clear()
                 continue
             # Counts/observations are strictly prior to the present candle.
-            cycle['market_research'] = engine.enrich(cycle, prior)
+            cycle['market_research'] = engine.enrich(cycle, prior, period)
             seq_gate = next(g for g in cycle['gates'] if g['id'] == 'SEQUENCE_INTEGRITY')
             inventory = dual_research_gates(sequence_compromised=seq_gate['status'] != 'PASS',
                                              engine=engine.engine_id, market_type=engine.market_type,

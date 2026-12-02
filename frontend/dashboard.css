@@ -4,4 +4,4 @@
 
 .gate-list{white-space:pre-line;overflow-wrap:anywhere;color:#d6e3d9;font-size:12px;line-height:1.9}#gate-status{color:#b1cab9;margin:12px 0}.history summary{cursor:pointer;color:#b9d3c2;font-weight:650}
 
-#replay-form{margin-top:20px;max-width:480px}#replay-form label{margin:16px 0 8px}#replay-status{margin-top:18px;color:#b1cab9;line-height:1.6}#replay-cycles{max-height:320px;overflow:auto}
+#replay-form,#risk-form{margin-top:20px;max-width:480px}#replay-form label,#risk-form label{margin:16px 0 8px}#replay-status,#risk-status{margin-top:18px;color:#b1cab9;line-height:1.6}#replay-cycles{max-height:320px;overflow:auto}#risk-form textarea{width:100%;font:inherit;color:#edf7ef;background:#0c1511;border:1px solid #35483c;border-radius:9px;padding:14px;resize:vertical}

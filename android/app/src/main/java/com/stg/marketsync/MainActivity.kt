@@ -33,7 +33,7 @@ class MainActivity : Activity() {
             val m = MarketState.current
             val c = ChartCompatibility.classify(BridgeConfig.enabled(this@MainActivity), m.detection, m.pair, m.type,
                 m.timestamp, System.currentTimeMillis(), ScreenCaptureService.active, ScreenObservationState.current.status)
-            compatibilityView?.text = "QxBroker compatibility — not independently verified\nTarget: ${c.target}\nChart: ${c.chart}\nPair: ${c.pair}\nMarket: ${c.market}\nTimeframe: ${c.timeframe}\nPrice: ${c.price}\nOCR: opt-in local selected crops (unverified)\nREAL_ENGINE / OTC_ENGINE: NOT READY\nSignal: ${c.signal}"
+            compatibilityView?.text = "QxBroker compatibility — not independently verified\nTarget: ${c.target}\nChart: ${c.chart}\nPair: ${c.pair}\nMarket: ${c.market}\nTimeframe: ${c.timeframe}\nPrice: ${c.price}\nOCR: opt-in local selected crops (unverified)\nREAL_ENGINE: NOT READY · OTC: EXCLUDED\nSignal: ${c.signal}"
             statusHandler.postDelayed(this, 1000)
         }
     }
@@ -97,13 +97,11 @@ class MainActivity : Activity() {
             } catch (_: Exception) { feedback.text = "Invalid settings: use an exact package/resource ID, HTTPS URL and token. For 127.0.0.1, enter the 64-digit certificate SHA-256; remote HTTPS must use system trust without a pin." }
         }
         column.addView(TextView(this).apply {
-            text = "OPTIONAL SCREEN OBSERVATION — experimental. Android will ask permission to share the screen; private notifications, passwords and other apps may be visible to Android capture. Stop before opening sensitive content. Frames are processed in memory only, never saved or uploaded. Enable and start the configured accessibility header monitor first; pixels are inspected only while it reports a recent NORMAL header, or an explicit OTC header when opted in below; both are unverified and not a guarantee against sensitive content. Select the chart rectangle as left,top,right,bottom percentages of the captured screen and enter the chart's exact bullish and bearish RGB colors as six hex digits. Detection is color geometry only; overlays, text and other apps can cause false candidates. Optional local OCR reads only a separately specified region, and any numeric result remains unverified. No exact verified prices, closure, market verification or trading signals. Rotation or capture resize stops the session and requires new consent."
+            text = "OPTIONAL SCREEN OBSERVATION — experimental. Android will ask permission to share the screen; private notifications, passwords and other apps may be visible to Android capture. Stop before opening sensitive content. Frames are processed in memory only, never saved or uploaded. Enable and start the configured accessibility header monitor first; pixels are inspected only while it reports a recent explicit NORMAL header; OTC is excluded and the header is unverified and not a guarantee against sensitive content. Select the chart rectangle as left,top,right,bottom percentages of the captured screen and enter the chart's exact bullish and bearish RGB colors as six hex digits. Detection is color geometry only; overlays, text and other apps can cause false candidates. Optional local OCR reads only a separately specified region, and any numeric result remains unverified. No exact verified prices, closure, market verification or trading signals. Rotation or capture resize stops the session and requires new consent."
         })
         val area = field("Chart crop: left,top,right,bottom percent (e.g. 5,20,90,80)")
         val bull = field("Bullish chart RGB hex (e.g. 00ff00)")
         val bear = field("Bearish chart RGB hex (e.g. ff0000)")
-        val allowOtc = CheckBox(this).apply { text = "Allow unverified OTC pixel inspection for this session (no signals)" }
-        column.addView(allowOtc)
         column.addView(TextView(this).apply { text = "Optional ML Kit OCR runs on-device on your selected crop. Google states images and OCR output are not sent to Google, but the SDK may send device/app details and usage/performance metrics to Google and may contact its servers. Enable only if you consent to those metrics. Select a price-label region, never passwords, OTPs or credentials. OCR is not broker verification." })
         val allowOcr = CheckBox(this).apply { text = "I consent to ML Kit metrics and opt in to local OCR for this session" }
         column.addView(allowOcr)
@@ -169,7 +167,7 @@ class MainActivity : Activity() {
                 }
                 require(!sendEstimate.isChecked || (sendDiagnostics.isChecked && allowEstimate.isChecked && scale != null))
                 require(!sendTimeframe.isChecked || (sendDiagnostics.isChecked && allowContextOcr.isChecked && allowOcr.isChecked))
-                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, allowOtc.isChecked,
+                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, false,
                     ocrCoords, headerCoords, timeframeCoords, scale, sendDiagnostics.isChecked, sendEstimate.isChecked, sendTimeframe.isChecked)
                 val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 @Suppress("DEPRECATION")

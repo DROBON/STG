@@ -63,3 +63,80 @@ def features(candles, period_seconds, as_of):
             'close_below_prior_low': latest[4] < support,
             'last_candle_body': abs(latest[4] - latest[1]),
             'last_candle_range': latest[2] - latest[3]}
+
+
+def technical_snapshot(candles, period_seconds, as_of):
+    """Causal descriptive indicators on contiguous, closed, unverified bars.
+
+    Input tuple: (aware UTC-compatible datetime, open, high, low, close), oldest
+    first; cutoff is explicit. EMA starts from the first close and is exposed only
+    after its span. MACD is 12/26 first-close EMA, signal seeded from the 26th
+    MACD observation, exposed after 34 closes. ATR and ADX use Wilder smoothing
+    on transitions (need 15/28 bars respectively). Bollinger uses population
+    standard deviation on 20 closes. Flat movement yields ADX 0, not infinity.
+    Values are descriptions, never signals or calibrated probabilities.
+    """
+    import datetime as dt
+    import statistics
+    if (type(period_seconds) is not int or not 1 <= period_seconds <= 86400 or
+            not isinstance(candles, (list, tuple)) or not 1 <= len(candles) <= 500 or
+            not isinstance(as_of, dt.datetime) or as_of.tzinfo is None or as_of.utcoffset() is None):
+        raise ValueError('invalid indicator input')
+    clean = []
+    for bar in candles:
+        if not isinstance(bar, (list, tuple)) or len(bar) != 5:
+            raise ValueError('invalid candle')
+        stamp, *values = bar
+        if (not isinstance(stamp, dt.datetime) or stamp.tzinfo is None or stamp.utcoffset() is None or
+                any(type(v) not in (int, float) or not math.isfinite(v) or not 1e-12 <= v <= 1e13 for v in values)):
+            raise ValueError('invalid candle')
+        op, hi, lo, close = values
+        if hi < max(op, lo, close) or lo > min(op, hi, close):
+            raise ValueError('invalid OHLC')
+        seconds = stamp.timestamp()
+        if seconds % period_seconds or seconds + period_seconds > as_of.timestamp():
+            raise ValueError('unaligned or unclosed candle')
+        if clean and seconds - clean[-1][0].timestamp() != period_seconds:
+            raise ValueError('non-contiguous candles')
+        clean.append((stamp, op, hi, lo, close))
+    closes = [b[4] for b in clean]
+    count = len(clean)
+    out = {'status':'HISTORICAL_UNVERIFIED', 'signal':'BLOCK', 'bars':count,
+           'ema_9':None, 'ema_20':None, 'ema_50':None, 'ema_200':None, 'rsi_14':None,
+           'macd':None, 'atr_14_wilder':None, 'adx_14_wilder':None, 'bollinger_20':None,
+           'calibration_status':'NOT_CALIBRATED'}
+    for n in (9, 20, 50, 200):
+        if count >= n:
+            out[f'ema_{n}'] = ema(closes, n)[-1]
+    if count >= 15:
+        out['rsi_14'] = rsi(closes, 14)
+    if count >= 34:
+        line = [a-b for a, b in zip(ema(closes, 12), ema(closes, 26))][25:]
+        sig = ema(line, 9)[-1]
+        out['macd'] = {'line':line[-1], 'signal':sig, 'histogram':line[-1]-sig}
+    if count >= 20:
+        window = closes[-20:]
+        mid, deviation = statistics.fmean(window), statistics.pstdev(window)
+        out['bollinger_20'] = {'middle':mid, 'upper':mid + 2*deviation, 'lower':mid - 2*deviation}
+    if count >= 15:
+        trs, plus, minus = [], [], []
+        for prev, cur in zip(clean, clean[1:]):
+            trs.append(max(cur[2] - cur[3], abs(cur[2] - prev[4]), abs(cur[3] - prev[4])))
+            up, down = cur[2] - prev[2], prev[3] - cur[3]
+            plus.append(up if up > down and up > 0 else 0.0)
+            minus.append(down if down > up and down > 0 else 0.0)
+        tr, p, m = sum(trs[:14]), sum(plus[:14]), sum(minus[:14])
+        dx = []
+        for i in range(13, len(trs)):
+            if i > 13:
+                tr = tr - tr / 14 + trs[i]
+                p = p - p / 14 + plus[i]
+                m = m - m / 14 + minus[i]
+            # Equivalent to DX of the directional indices without division by TR.
+            dx.append(100 * abs(p-m)/(p+m) if tr > 0 and p+m > 0 else 0.0)
+        out['atr_14_wilder'] = tr / 14
+        if len(dx) >= 14:
+            value = sum(dx[:14]) / 14
+            for item in dx[14:]: value = (13 * value + item) / 14
+            out['adx_14_wilder'] = value
+    return out

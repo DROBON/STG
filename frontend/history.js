@@ -49,20 +49,22 @@
   const outcomeStatus = document.getElementById('outcome-status');
   const outcomeList = document.getElementById('outcome-list');
   const outcomeFilter = document.getElementById('outcome-filter');
-  if (outcomeStatus && outcomeList && outcomeFilter) {
+  const outcomeAccount = document.getElementById('outcome-account');
+  if (outcomeStatus && outcomeList && outcomeFilter && outcomeAccount) {
     const categories = ['HYPOTHETICAL_BACKTEST', 'VERIFIED_BROKER_OUTCOME', 'UNVERIFIED_OBSERVATION', 'UNKNOWN_OUTCOME'];
     let version = 0;
     let controller = null;
     function clearOutcomes(message) { outcomeList.replaceChildren(); outcomeStatus.textContent = message; }
     async function refreshOutcomes() {
       const category = outcomeFilter.value;
+      const account = outcomeAccount.value;
       const captured = ++version;
       if (controller) controller.abort();
-      if (document.hidden || !categories.includes(category)) { clearOutcomes('Outcome history hidden or unavailable.'); return; }
+      if (document.hidden || !categories.includes(category) || !['UNKNOWN','DEMO','REAL'].includes(account)) { clearOutcomes('Outcome history hidden or unavailable.'); return; }
       const request = new AbortController(); controller = request;
       const timer = setTimeout(() => request.abort(), 4000);
       try {
-        const response = await fetch('/api/dashboard/outcomes?category=' + category,
+        const response = await fetch('/api/dashboard/outcomes?category=' + category + '&account_context=' + account,
           {cache: 'no-store', credentials: 'same-origin', signal: request.signal});
         if (!response.ok) throw new Error('unavailable');
         const data = await response.json();
@@ -71,7 +73,7 @@
         if (!Array.isArray(data.outcomes)) throw new Error('invalid');
         outcomeList.replaceChildren();
         for (const item of data.outcomes.slice(0, 30)) {
-          if (category !== 'HYPOTHETICAL_BACKTEST' || item.classification !== category || item.broker_outcome !== false ||
+          if (category !== 'HYPOTHETICAL_BACKTEST' || item.account_context !== account || item.classification !== category || item.broker_outcome !== false ||
               item.source_identity !== 'USER_CSV_UNVERIFIED' || item.verification !== 'NOT_AUTHENTICATED' ||
               !Number.isFinite(item.recorded_at) || !/^[A-Z]{3}\/[A-Z]{3,4}$/.test(item.asset_claim) ||
               !['NORMAL', 'OTC'].includes(item.market_type_claim) ||
@@ -79,7 +81,7 @@
           const date = new Date(item.recorded_at * 1000);
           if (!Number.isFinite(date.getTime())) continue;
           const row = document.createElement('li');
-          row.textContent = `${date.toISOString()} · ${item.asset_claim} · ${item.market_type_claim} · ${item.period_seconds}s · fold ${item.fold_index} · HYPOTHETICAL only · correct ${item.correct}, incorrect ${item.incorrect}, draw ${item.draw} · not broker outcomes`;
+          row.textContent = `${date.toISOString()} · ${account} (unverified) · ${item.asset_claim} · ${item.market_type_claim} · ${item.period_seconds}s · fold ${item.fold_index} · HYPOTHETICAL only · correct ${item.correct}, incorrect ${item.incorrect}, draw ${item.draw} · not broker outcomes`;
           outcomeList.append(row);
         }
         outcomeStatus.textContent = outcomeList.children.length ? 'Hypothetical unverified research only; no real outcomes.' : 'No records in this classification.';
@@ -91,6 +93,7 @@
       }
     }
     outcomeFilter.addEventListener('change', refreshOutcomes);
+    outcomeAccount.addEventListener('change', refreshOutcomes);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) { version++; if (controller) controller.abort(); clearOutcomes('Outcome history hidden in background.'); }
       else refreshOutcomes();

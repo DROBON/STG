@@ -181,7 +181,7 @@ class LiveEvidenceLedger:
                         # A diagnostic frame is not an analysis, a candle or an OCR recheck.
                         evidence['FINAL_RESCAN'] = Evidence({'rescan_frame':rescan_frame, 'time':screen_claim['observed_at']},
                             screen_claim['observed_at'], 'UNVERIFIED', 'SCREEN', rescan_frame)
-                    if type(timeframe_claim) is int and timeframe_claim in (60, 180, 300, 900, 1800, 3600):
+                    if type(timeframe_claim) is int and timeframe_claim in (60, 180, 300, 900, 1800, 3600, 14400):
                         # An OCR claim supplies no independent expected timeframe.
                         evidence['TIMEFRAME_VERIFIED'] = Evidence({'observed_seconds':timeframe_claim},
                             screen_claim['observed_at'], 'UNVERIFIED', 'OCR_ESTIMATE', screen_claim['frame_id'])

@@ -1,11 +1,24 @@
 # Candle engine completion ledger
 
-## Current QxBroker/dual-market upgrade (supersedes earlier OTC-exclusion policy)
+## Personal Real-Forex scope update (supersedes earlier dual-market product policy)
+
+The personal dashboard/CLI now rejects OTC and requires an explicit Demo/Real **user claim** for historical research. The backend refuses OTC screen leases and Android refuses OTC pixel inspection even if a legacy opt-in is sent. Historical outcomes can be filtered by account claim; old rows migrate as UNKNOWN, and a row with an explicit conflicting account is rejected. This is not account authentication: Android live observations and existing detection/WAIT histories have UNKNOWN account context. Source and instrument availability remain unverified; no CALL/PUT. Retained `dual_market_research.py` still supports isolated legacy OTC research when invoked directly, including hypothetical walk-forward, and legacy UNKNOWN history can contain OTC. It is not called for OTC by the personal API/CLI. Full repository-level removal of every legacy OTC prediction capability is NOT claimed.
+
+| New personal requirement | Status | Implementation / remaining gap |
+|---|---|---|
+| Demo/Real isolation | PARTIAL | Personal historical research and hypothetical history keyed/filtered by user claim, legacy UNKNOWN; live Android/WAIT history does not carry verified account, no verified account statistics or account authentication. |
+| Real-only enforcement | PARTIAL | Dashboard and CLI reject OTC, backend rejects OTC screen leases, Android rejects OTC pixels; direct legacy library OTC research remains and account/market identity is unverified. |
+| Technical analysis | PARTIAL | NORMAL-claim historical replay computes bounded causal EMA 9/20/50/200, RSI, MACD, ATR, ADX, Bollinger with warmups; no verified live inputs or confirmed setup. |
+| Manual news/risk | PARTIAL | In-memory manual CSV/position and limit preview, requires explicit account and NORMAL candidate; news coverage always UNKNOWN, no real-account outcome tracking, session limits or trusted event source. |
+| Early prediction | NOT_IMPLEMENTED | No working prediction lifecycle, forward outcomes or calibration; experimental walk-forward remains unverified hypothetical research. |
+| Confirmed setup, K3, checker | PARTIAL | 28 existing gates and diagnostic ticket are WAIT-only; no trusted source, final acquisition, directional publication or real outcome issuer. |
+
+## Earlier QxBroker/dual-market upgrade (historical research, superseded product scope)
 
 | Feature ID | Status | Existing/new location | Missing requirement / next action | Tests or verification / blocker |
 |---|---|---|---|---|
 | TARGET | EXTERNAL_BLOCKED | `MarketAccessibilityService.kt`, `ChartCompatibility.kt` | No independently verified QxBroker package/header, chart or device; user config only | Kotlin synthetic policy tests; no TECNO LJ8 |
-| CAPTURE | IMPLEMENTED_NOT_VERIFIED | `ScreenCaptureService.kt`, `ScreenObservationPolicy.kt`, `FrameHealth.kt` | Consent-based, user crop/colors, frame IDs, uniform-region warning, opt-in OTC geometry and conservative repeated-sample warning; no actual chart detection or exact OHLC | Kotlin synthetic tests; permission/lifecycle require physical device |
+| CAPTURE | IMPLEMENTED_NOT_VERIFIED | `ScreenCaptureService.kt`, `ScreenObservationPolicy.kt`, `FrameHealth.kt` | Consent-based, user crop/colors, frame IDs, uniform-region warning, OTC pixel inspection now excluded and conservative repeated-sample warning; no actual chart detection or exact OHLC | Kotlin synthetic tests; permission/lifecycle require physical device |
 | OCR | IMPLEMENTED_NOT_VERIFIED | `LocalTextOcr.kt`, `OcrProvider.kt`, `ScreenCaptureService.kt` | Opt-in ML Kit numeric, market-header and timeframe regions; strict confidence/bounds/parser policy; results remain unverified and device recognition is untested | Numeric-format/confidence policy unit tests; actual recognizer/device not tested; SDK may send metrics on opt-in |
 | SOURCE | EXTERNAL_BLOCKED | `providers.py`, `market_data.py` | Default unavailable; existing Twelve Data research adapter requires key and is not QxBroker-compatible or connected | Provider parser tests only; no verified authorized free broker feed |
 | REAL | PARTIAL | `dual_market_research.py` | Isolated unverified NORMAL import and common shape analysis; no verified model/live data | Python synthetic and authenticated endpoint tests; no live result |
@@ -55,7 +68,7 @@ These IDs partition the A–P scope into **32 scoped requirements**. `COMPLETE_V
 | A1 | Explicit capture permission and lifecycle | IMPLEMENTED_NOT_VERIFIED | MediaProjection, pause/stop/revocation code; needs device verification. |
 | A2 | Multi-frame freshness, duplicate/stale/invalid detection | PARTIAL | Capture/frame health and diagnostic recheck preserve frame/clock watermarks across resets and reject malformed-frame replay; bridge revokes header/screen claims on observed expiry or clock rollback and requires a later event. Genuine frame/source timestamps and device behavior remain unverified. |
 | B1 | Opt-in numeric OCR and crop policy | IMPLEMENTED_NOT_VERIFIED | ML Kit, confidence/box parser tests; recognizer/device not tested. |
-| B2 | OCR market and timeframe | IMPLEMENTED_NOT_VERIFIED | Per-session opt-in ML Kit field crops and bounded typed parsing; mismatch with accessibility discards frame; optional separately opted-in timeframe claim reaches WAIT gate. Only explicit pair/type and 1/3/5/15/30/60-minute text formats supported; no device or broker validation. |
+| B2 | OCR market and timeframe | IMPLEMENTED_NOT_VERIFIED | Per-session opt-in ML Kit field crops and bounded typed parsing; mismatch with accessibility discards frame; optional separately opted-in timeframe claim reaches WAIT gate. Only explicit pair/type and 1/3/5/15/30/60/240-minute or 4-hour text formats supported; no device or broker validation. |
 | C1 | Unverified single-frame screen price estimate | IMPLEMENTED_NOT_VERIFIED | User scale/geometry tests, unverified output; real chart untested. |
 | C2 | Multi-frame candle tracking and stable identity | PARTIAL | `ScreenCandleTracker` checks supplied claims and invalidates inconsistent sequences; opt-in Android estimates now reach its unanchored mode without retaining prices, but the Android path supplies no candle identity/time/scale and cannot establish continuity. |
 | C3 | Screen candle interval, timestamp and closure | PARTIAL | Claimed intervals and repeated closure claims checked in tracker; actual screen timestamps/verified closure cannot be derived safely from present observations. |

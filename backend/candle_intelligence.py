@@ -24,6 +24,10 @@ VERSION = 'candle-research-0.1'
 PAIR = re.compile(r'^[A-Z]{3}/[A-Z]{3,4}$')
 MAX_ROWS = 500
 MAX_CYCLES = 2000
+# Candidate claims only, never proof of platform availability or real-market identity.
+PERSONAL_FOREX_CANDIDATES = frozenset(('EUR/USD', 'GBP/USD', 'USD/JPY', 'AUD/USD',
+                                        'USD/CAD', 'USD/CHF', 'NZD/USD', 'EUR/JPY'))
+PERSONAL_PERIODS = frozenset((60, 180, 300, 900, 1800, 3600, 14400))
 
 
 def timestamp(value):
@@ -508,13 +512,17 @@ def causal_price_context(history, prior_swings):
     return result
 
 
-def analyze_csv(csv_text, asset, market_type, period, as_of=None):
+def analyze_csv(csv_text, asset, market_type, period, as_of=None, *, account_context=None):
     with localcontext() as context:
         context.prec = 60
-        return _analyze_csv(csv_text, asset, market_type, period, as_of)
+        return _analyze_csv(csv_text, asset, market_type, period, as_of, account_context=account_context)
 
 
-def _analyze_csv(csv_text, asset, market_type, period, as_of=None, *, allow_otc_research=False):
+def _analyze_csv(csv_text, asset, market_type, period, as_of=None, *, allow_otc_research=False, account_context=None):
+    if account_context is not None and (account_context not in ('DEMO', 'REAL') or market_type != 'NORMAL' or
+                                        not isinstance(asset, str) or asset not in PERSONAL_FOREX_CANDIDATES or
+                                        type(period) is not int or period not in PERSONAL_PERIODS):
+        raise ValueError('unsupported personal account, market, candidate or timeframe')
     if market_type == 'OTC' and not allow_otc_research:
         raise ValueError('OTC_MARKET_BLOCKED')  # Legacy API remains fail-closed.
     if market_type not in (('NORMAL', 'OTC') if allow_otc_research else ('NORMAL',)) or not isinstance(asset, str) or not PAIR.fullmatch(asset):
@@ -564,6 +572,8 @@ def _analyze_csv(csv_text, asset, market_type, period, as_of=None, *, allow_otc_
                 raise ValueError('row market identity mismatch')
             if 'timeframe_seconds' in row and row['timeframe_seconds'] != str(period):
                 raise ValueError('row timeframe mismatch')
+            if account_context is not None and 'account_context' in row and row['account_context'] != account_context:
+                raise ValueError('row account context mismatch')
             candle = parse_row(row, period)
             if t + dt.timedelta(seconds=period) > cutoff:
                 records.append({'row': index, 'timestamp': t.isoformat(), 'cycle': 'INCOMPLETE',

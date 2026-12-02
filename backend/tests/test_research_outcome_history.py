@@ -49,6 +49,34 @@ class ResearchOutcomeHistoryTests(unittest.TestCase):
         self.history.record_research(run(dataset(50, kind='NORMAL'), 'NORMAL'), self.now)
         self.assertEqual({r['market_type_claim'] for r in self.history.recent()}, {'NORMAL','OTC'})
 
+    def test_account_claims_are_isolated_and_legacy_is_unknown(self):
+        real_report = run(dataset(50, kind='NORMAL'), 'NORMAL')
+        self.history.record_research(real_report, self.now)  # old/no account is UNKNOWN
+        self.history.record_research({**real_report, 'account_context':'DEMO'}, self.now)
+        self.history.record_research({**real_report, 'account_context':'REAL'}, self.now)
+        self.assertEqual(len(self.history.recent()), 6)
+        for account in ('UNKNOWN', 'DEMO', 'REAL'):
+            rows = self.history.recent(account_context=account)
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(all(r['account_context'] == account and not r['broker_outcome'] for r in rows))
+        with self.assertRaises(ValueError): self.history.recent(account_context='invalid')
+        with self.assertRaises(ValueError): self.history.record_research({**self.report, 'account_context':'REAL'}, self.now)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE research_outcomes SET account_context = 'REAL' WHERE account_context = 'DEMO'")
+        with self.assertRaises(ValueError): self.history.recent(account_context='REAL')
+
+    def test_original_v1_migration_preserves_unknown_records_and_checksum(self):
+        self.history.record_research(self.report, self.now)
+        with sqlite3.connect(self.path) as db:
+            db.execute('ALTER TABLE research_outcomes DROP COLUMN account_context')
+            db.execute('PRAGMA user_version = 1')
+        reopened = ResearchOutcomeHistory(self.path)
+        self.assertEqual(len(reopened.recent(account_context='UNKNOWN')), 2)
+        self.assertEqual(reopened.recent(account_context='DEMO'), [])
+        self.assertEqual(reopened.recent(account_context='REAL'), [])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 2)
+
     def test_forged_or_invalid_report_and_inconsistent_counts_are_rejected_atomically(self):
         for key, value in (('signal', 'CALL'), ('source_status', 'VERIFIED'), ('research_only', False),
                            ('input_utf8_sha256', 'x'), ('market_type_claim', 'NORMAL'), ('timeframe_seconds', True)):

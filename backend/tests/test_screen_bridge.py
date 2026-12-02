@@ -52,8 +52,10 @@ class ScreenBridgeTests(unittest.TestCase):
         other = State(); other.update(event(self.now + 1, market='OTC'), self.now + 1)
         status = self.s.status(self.now + 1)
         with self.assertRaises(ValueError): other.start_screen({'instance':status['observation_instance'], 'revision':status['observation_revision']}, self.now + 1)
-        lease = start(self.s, self.now + 1)
-        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 1, self.now + 1), self.now + 8)
+        with self.assertRaises(ValueError): start(self.s, self.now + 1)
+        self.s.update(event(self.now + 2, market='NORMAL'), self.now + 2)
+        lease = start(self.s, self.now + 2)
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 1, self.now + 2), self.now + 9)
 
     def test_opt_in_estimate_reaches_candle_gate_but_never_becomes_verified(self):
         lease = start(self.s, self.now)
@@ -93,6 +95,15 @@ class ScreenBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.s.screen_frame(frame(lease, 2, self.now + 1, timeframe_seconds=True), self.now + 1)
         self.assertEqual(self.s.status(self.now + 1)['screen_diagnostic']['status'], 'UNAVAILABLE')
+
+    def test_four_hour_claim_is_unverified_ephemeral_and_still_wait(self):
+        lease = start(self.s, self.now)
+        result = self.s.screen_frame(frame(lease, 1, self.now, timeframe_seconds=14400), self.now)
+        gate = next(g for g in result['gate_evaluation']['gates'] if g['id'] == 'TIMEFRAME_VERIFIED')
+        self.assertEqual((gate['status'], gate['evidence_source']), ('UNKNOWN', 'OCR_ESTIMATE'))
+        self.assertTrue(result['screen_diagnostic']['timeframe_processed'])
+        self.assertNotIn('timeframe_seconds', self.s.screen_lease['frame'])
+        self.assertEqual(result['signal'], 'WAIT')
 
     def test_timeframe_claim_schema_and_market_switch_fail_closed(self):
         for value in (None, True, 301, -1, '300', [300]):
@@ -198,11 +209,13 @@ class ScreenBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.s.finish_screen_rescan({'lease':lease, 'rescan':'f' * 32, 'frame_id':2}, self.now + 1)
         self.s.update(event(self.now + 2, market='OTC'), self.now + 2)
-        new_lease = start(self.s, self.now + 2)
-        self.s.screen_frame(frame(new_lease, 1, self.now + 2), self.now + 2)
-        with self.assertRaises(ValueError):
-            self.s.finish_screen_rescan({'lease':new_lease, 'rescan':ticket, 'frame_id':1}, self.now + 2)
+        with self.assertRaises(ValueError): start(self.s, self.now + 2)  # OTC cannot lease screen analysis.
         self.assertEqual(self.s.status(self.now + 2)['detection']['market_type'], 'OTC')
+        self.s.update(event(self.now + 3, market='NORMAL'), self.now + 3)
+        new_lease = start(self.s, self.now + 3)
+        self.s.screen_frame(frame(new_lease, 1, self.now + 3), self.now + 3)
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':new_lease, 'rescan':ticket, 'frame_id':1}, self.now + 3)
         self.assertEqual(self.s.status(self.now + 2)['signal'], 'WAIT')
 
     def test_rescan_and_market_switch_race_never_mixes_context(self):
