@@ -56,5 +56,10 @@ class AxisScaleEvidenceTest {
         assertEquals("BASELINE_UNVERIFIED", g.observe(5, 18001, value))
         assertEquals("UNKNOWN", g.observe(6, 18000, value))
         assertEquals("BASELINE_UNVERIFIED", g.observe(7, 19000, value))
+        assertEquals("UNKNOWN", g.observe(8, 20000, null))
+        assertEquals("UNKNOWN", g.observe(9, 19500, value)) // unknown did not erase the time watermark
+        assertEquals("BASELINE_UNVERIFIED", g.observe(10, 21000, value))
+        g.reset()
+        assertEquals("UNKNOWN", g.observe(11, 20500, value))
     }
 }

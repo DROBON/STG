@@ -57,14 +57,15 @@ class AxisScaleTracker(private val maxGapMs: Long = 12000L) {
     private var prior: AxisScaleEvidence.Candidate? = null
     private var priorAt = 0L
     private var lastFrame = 0L
+    private var lastAt = 0L // Replay watermarks survive resets and unknown samples.
     init { require(maxGapMs in 1..30000) }
     fun reset() { prior = null; priorAt = 0L }
     fun observe(frameId: Long, acquiredAt: Long, candidate: AxisScaleEvidence.Candidate?): String {
-        if (frameId <= lastFrame || acquiredAt <= 0 || candidate == null || (priorAt > 0 && acquiredAt <= priorAt)) {
-            reset(); if (frameId > lastFrame) lastFrame = frameId
-            return "UNKNOWN"
-        }
+        if (frameId <= lastFrame) { reset(); return "UNKNOWN" }
         lastFrame = frameId
+        if (acquiredAt <= lastAt || acquiredAt <= 0) { reset(); return "UNKNOWN" }
+        lastAt = acquiredAt
+        if (candidate == null) { reset(); return "UNKNOWN" }
         val before = prior
         if (before == null || acquiredAt - priorAt > maxGapMs) {
             prior = candidate; priorAt = acquiredAt; return "BASELINE_UNVERIFIED"
