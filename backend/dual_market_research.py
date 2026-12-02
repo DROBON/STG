@@ -259,10 +259,11 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, ac
                                                              period=period, input_digest=report['input_utf8_sha256'],
                                                              horizon_seconds=horizon_seconds)
             if __package__:
-                from .pattern_research_lifecycle import pattern_lifecycles
+                from .pattern_research_lifecycle import pattern_lifecycles, directional_hypotheses
             else:
-                from pattern_research_lifecycle import pattern_lifecycles
+                from pattern_research_lifecycle import pattern_lifecycles, directional_hypotheses
             report['pattern_lifecycles'] = pattern_lifecycles(report['cycles'], account=account_context, asset=asset, period=period)
+            report['directional_pattern_hypotheses'] = directional_hypotheses(report['cycles'], account=account_context, asset=asset, period=period)
             if __package__:
                 from .zone_research_lifecycle import zone_lifecycles
             else:

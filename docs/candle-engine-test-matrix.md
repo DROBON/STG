@@ -1,5 +1,14 @@
 # Candle engine test matrix
 
+## Consolidated continuation — OPEN
+
+| Requirement | Evidence | Remaining |
+|---|---|---|
+| Directional imported shapes | `test_directional_pattern_lifecycle.py`: causal prefix equality, 2-bar formation range/refs, up/down, adverse invalidation, opposing names, touch dedup/re-entry, expiry, gaps, account separation, generic-only history and BLOCK; `test-candle-replay.js`: text-only display and forged signal/scope rejection | Shared experimental heuristic, not validated pattern-specific confirmation; response-only, unverified CSV, no live path. |
+| Broader Batch A | [Consolidated inventory](batch-a-consolidated-inventory.md), [gate audit](gate-evidence-audit.md), existing tests below | Axis candidates/drift, independently verified candle/source/closure, live research and genuine K3 remain unfinished. Device, broker, forward-performance and independent security verification absent. |
+
+Local regression in this continuation: 291 Python tests, four frontend suites, Python compilation, JS and shell syntax and `git diff --check` passed. Android build/test/lint was not runnable locally (no JDK/SDK/adb); prior Android CI at `fdbdfd5` passed and Android source was unchanged in this continuation. See the checkpoint for CI status of this continuation.
+
 ## Candidate-series sprint traceability
 
 | Requirement | Implemented and tests | Limits / remaining |

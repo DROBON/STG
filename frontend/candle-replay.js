@@ -114,6 +114,20 @@
           list.append(row);
         }
       }
+      if (Array.isArray(data.directional_pattern_hypotheses)) {
+        const eventStates = new Set(['CREATED','FOLLOW_THROUGH_HYPOTHESIS','RETEST_HYPOTHESIS','INVALIDATED','EXPIRED']);
+        for (const item of data.directional_pattern_hypotheses.slice(0,100)) {
+          if (!item || item.account_context_claim !== account || item.market_type_claim !== 'NORMAL' || item.asset_claim !== asset ||
+              item.period_seconds_claim !== period || item.classification !== 'HISTORICAL_UNVERIFIED_DIRECTIONAL_HYPOTHESIS' ||
+              item.confirmation !== 'UNCONFIRMED' || item.probability !== null || item.decision !== 'BLOCK' ||
+              !['UNRESOLVED','INVALIDATED','EXPIRED'].includes(item.status) || typeof item.name !== 'string' ||
+              !['UP','DOWN'].includes(item.side) || !Array.isArray(item.events) || item.events.length < 1 || item.events.length > 6 ||
+              item.events.some(e => !e || !eventStates.has(e.state))) continue;
+          const row = document.createElement('li');
+          row.textContent = `OFFLINE DIRECTIONAL HYPOTHESIS · ${item.name.slice(0,100)} · ${item.events.map(e => e.state).join(' → ')} · ${item.status} · unconfirmed; not a signal`;
+          list.append(row);
+        }
+      }
       if (Array.isArray(data.pattern_lifecycles)) {
         for (const item of data.pattern_lifecycles.slice(0,100)) {
           if (!item || item.account_context_claim !== account || item.market_type_claim !== 'NORMAL' || item.asset_claim !== asset ||

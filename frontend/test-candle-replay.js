@@ -23,6 +23,11 @@ const vm = require('node:vm');
   const initial = next.json;
   next.json = async () => {
     const result = await initial();
+    const hypothesis = {account_context_claim:'DEMO', market_type_claim:'NORMAL', asset_claim:'EUR/USD', period_seconds_claim:60,
+      classification:'HISTORICAL_UNVERIFIED_DIRECTIONAL_HYPOTHESIS', confirmation:'UNCONFIRMED', probability:null, decision:'BLOCK',
+      status:'UNRESOLVED', name:'<shape>', side:'UP', events:[{state:'CREATED'},{state:'FOLLOW_THROUGH_HYPOTHESIS'}]};
+    result.research.directional_pattern_hypotheses = [hypothesis, {...hypothesis, name:'FORGED_CALL', decision:'CALL'},
+      {...hypothesis, name:'WRONG_ACCOUNT', account_context_claim:'REAL'}, {...hypothesis, name:'FORGED_EVENT', events:[{state:'CONFIRMED'}]}];
     result.research.cycles[0].context_hypotheses = {classification:'HISTORICAL_UNVERIFIED_RESEARCH', decision:'BLOCK', probability:null,
       multi_timeframe:{classification:'HISTORICAL_UNVERIFIED_RESEARCH',confirmation:'UNCONFIRMED',decision:'BLOCK',probability:null,status:'DISAGREE'},
       hints:[{category:'MOMENTUM_SHIFT', confirmation:'UNCONFIRMED', decision:'BLOCK', probability:null, classification:'HISTORICAL_UNVERIFIED_HYPOTHESIS'},
@@ -41,6 +46,9 @@ const vm = require('node:vm');
   assert.match(list.children[0].textContent, /historical hypotheses: MOMENTUM_SHIFT/);
   assert.match(list.children[0].textContent, /unconfirmed multi-timeframe candle-body context: DISAGREE/);
   assert.doesNotMatch(list.children[0].textContent, /FORGED_SIGNAL/);
+  assert.match(list.children[1].textContent, /OFFLINE DIRECTIONAL HYPOTHESIS · <shape> · CREATED → FOLLOW_THROUGH_HYPOTHESIS/);
+  assert.match(list.children[1].textContent, /unconfirmed; not a signal/);
+  assert.doesNotMatch(list.children.map(x => x.textContent).join(' '), /FORGED_CALL|WRONG_ACCOUNT|FORGED_EVENT/);
   elements['replay-context-file'].files = [file];
   let sent;
   ctx.fetch = async (_, options) => { sent = JSON.parse(options.body); return next; };
