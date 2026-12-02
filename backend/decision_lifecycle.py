@@ -43,7 +43,7 @@ class WaitDecisionLifecycle:
             if revision < current['revision']:
                 raise ValueError('out-of-order decision revision')
             # Observe terminal transitions before a later observation creates a new record.
-            if current['state'] == 'WAIT' and now < current['created_at']:
+            if current['state'] == 'WAIT' and now < current['last_checked_at']:
                 current['state'], current['reason'] = 'INVALIDATED', 'CLOCK_CHANGED'
                 self._record(current, now, 'INVALIDATED', 'CLOCK_CHANGED')
             elif current['state'] == 'WAIT' and now > current['expires_at']:
@@ -67,13 +67,14 @@ class WaitDecisionLifecycle:
             expiry = min(now + self.ttl, claimed_at + self.ttl) if claimed_at <= now else now
             current = {'decision_id': secrets.token_hex(16), 'state': 'WAIT', 'reason': reason,
                        'generation': generation, 'revision': revision, 'asset': asset,
-                       'market_type': market_type, 'created_at': now, 'expires_at': expiry}
+                       'market_type': market_type, 'created_at': now, 'last_checked_at': now, 'expires_at': expiry}
             self.active = current
             self._record(current, now, 'WAIT', reason)
-        if current['state'] == 'WAIT' and now < current['created_at']:
+        if current['state'] == 'WAIT' and now < current['last_checked_at']:
             current['state'], current['reason'] = 'INVALIDATED', 'CLOCK_CHANGED'
             self._record(current, now, 'INVALIDATED', 'CLOCK_CHANGED')
         elif current['state'] == 'WAIT' and now > current['expires_at']:
             current['state'], current['reason'] = 'EXPIRED', 'EVIDENCE_EXPIRED'
             self._record(current, now, 'EXPIRED', 'EVIDENCE_EXPIRED')
+        current['last_checked_at'] = max(current['last_checked_at'], now)
         return {key: current[key] for key in ('decision_id', 'state', 'reason', 'generation', 'revision', 'expires_at')}

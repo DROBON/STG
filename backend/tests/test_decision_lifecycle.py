@@ -58,6 +58,33 @@ class DecisionLifecycleTests(unittest.TestCase):
         self.assertEqual(rollback['state'], 'INVALIDATED')
         self.assertEqual(rollback['reason'], 'CLOCK_CHANGED')
 
+    def test_expired_or_rolled_back_identity_cannot_reappear_without_new_revision(self):
+        self.state.update(event(self.now), self.now)
+        self.assertEqual(self.state.status(self.now + TTL + 1)['detection']['status'], 'STALE')
+        again = self.state.status(self.now + 1)
+        self.assertEqual((again['detection']['asset'], again['detection']['status']), ('', 'STALE'))
+        self.assertIsNone(next(g for g in again['gate_evaluation']['gates'] if g['id'] == 'PAIR_VERIFIED')['provenance'])
+        # An equal-time replay remains stale even if the system clock rolls back.
+        replay = self.state.update(event(self.now), self.now + 1)
+        self.assertEqual((replay['detection']['asset'], replay['detection']['status']), ('', 'STALE'))
+        fresh = self.state.update(event(self.now + 2), self.now + 2)
+        self.assertEqual(fresh['detection']['status'], 'UNVERIFIED')
+        self.assertEqual(fresh['signal'], 'WAIT')
+
+    def test_rollback_after_later_read_invalidates_same_revision_once(self):
+        first = self.state.update(event(self.now), self.now)['decision_lifecycle']
+        self.assertEqual(self.state.status(self.now + 5)['decision_lifecycle']['state'], 'WAIT')
+        rollback_status = self.state.status(self.now + 3)
+        self.assertEqual(rollback_status['detection']['status'], 'STALE')
+        rolled = rollback_status['decision_lifecycle']
+        self.assertEqual((rolled['decision_id'], rolled['state'], rolled['reason']),
+                         (first['decision_id'], 'INVALIDATED', 'CLOCK_CHANGED'))
+        self.assertEqual(self.state.status(self.now + 6)['decision_lifecycle']['state'], 'INVALIDATED')
+        self.assertEqual([r['state'] for r in self.history.recent()], ['INVALIDATED', 'WAIT'])
+        fresh = self.state.update(event(self.now + 7), self.now + 7)['decision_lifecycle']
+        self.assertEqual(fresh['state'], 'WAIT')
+        self.assertNotEqual(fresh['decision_id'], first['decision_id'])
+
     def test_unverified_replay_never_becomes_signal(self):
         self.state.update(event(self.now), self.now)
         result = self.state.update(event(self.now), self.now)

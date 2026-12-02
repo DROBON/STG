@@ -115,6 +115,29 @@ class ScreenBridgeTests(unittest.TestCase):
         self.assertIsNone(next(g for g in new['gate_evaluation']['gates'] if g['id'] == 'TIMEFRAME_VERIFIED')['provenance'])
         self.assertEqual(new['signal'], 'WAIT')
 
+    def test_delayed_pre_ticket_frame_cannot_finish_rescan(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        # Frame 2 was reportedly captured after frame 1 but before ticket issue;
+        # a delayed delivery must not count as the requested fresh recheck.
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':1}, self.now + 2)['rescan']
+        self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 2)
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':2}, self.now + 2)
+        self.s.screen_frame(frame(lease, 3, self.now + 3), self.now + 3)
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':3}, self.now + 3)
+        self.assertEqual(self.s.status(self.now + 3)['signal'], 'WAIT')
+
+    def test_frame_at_ticket_issue_is_not_strictly_new(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':1}, self.now + 1)['rescan']
+        self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':2}, self.now + 1)
+        self.assertEqual(self.s.status(self.now + 1)['signal'], 'WAIT')
+
     def test_diagnostic_rescan_rechecks_all_gates_atomically_and_consumes_ticket(self):
         lease = start(self.s, self.now)
         self.s.screen_frame(frame(lease, 1, self.now), self.now)
@@ -262,11 +285,28 @@ class ScreenBridgeTests(unittest.TestCase):
         self.assertFalse(thread.is_alive()); self.assertEqual(result, ['rejected'])
         self.assertEqual(self.s.status(self.now + 1)['signal'], 'WAIT')
 
+    def test_mid_lifetime_rollback_revokes_header_frame_and_ticket(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':1}, self.now)['rescan']
+        self.s.status(self.now + 2)
+        rollback = self.s.status(self.now + 1)
+        self.assertEqual(rollback['detection']['status'], 'STALE')
+        self.assertEqual(rollback['screen_diagnostic']['status'], 'UNAVAILABLE')
+        self.assertEqual(rollback['decision_lifecycle']['reason'], 'CLOCK_CHANGED')
+        self.assertTrue(all(g['provenance'] is None for g in rollback['gate_evaluation']['gates']))
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 2, self.now + 3), self.now + 3)
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':2}, self.now + 3)
+        self.assertEqual(self.s.status(self.now + 3)['signal'], 'WAIT')
+
     def test_clock_rollback_and_expiry_never_restore_screen_claim(self):
         lease = start(self.s, self.now + 1)
         self.s.screen_frame(frame(lease, 1, self.now + 1), self.now + 1)
         self.assertEqual(self.s.status(self.now + 0.5)['screen_diagnostic']['status'], 'UNAVAILABLE')
         self.assertEqual(self.s.status(self.now + 2)['screen_diagnostic']['status'], 'UNAVAILABLE')
+        # Clock rollback revoked the header claim too; a new revision is required.
+        self.s.update(event(self.now + 2), self.now + 2)
         lease = start(self.s, self.now + 2)
         self.s.screen_frame(frame(lease, 2, self.now + 2), self.now + 2)
         self.assertEqual(self.s.status(self.now + 9)['screen_diagnostic']['status'], 'UNAVAILABLE')

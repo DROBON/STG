@@ -59,6 +59,7 @@ class State:
     def __init__(self, history=None, decision_history=None):
         self.lock = threading.Lock()
         self.event = None
+        self.event_invalid = False  # Expiry/clock rollback cannot revive a revision.
         self.last_timestamp = 0.0
         self.generation = 0
         self.observation_revision = 0  # Every accepted event invalidates earlier evidence, including same-market refreshes.
@@ -111,7 +112,10 @@ class State:
             # Clear instead of letting a delayed event restore the previous market.
             if self.event and timestamp == self.last_timestamp and previous != (asset, market_type):
                 asset, market_type, recognized, scan_status = '', 'UNKNOWN', False, 'RESYNC_REQUIRED'
-            expired = bool(self.event and not -5 <= now - self.event['timestamp'] <= TTL)
+            expired = bool(self.event and (self.event_invalid or not -5 <= now - self.event['timestamp'] <= TTL))
+            # An equal-timestamp replay cannot resurrect an invalidated observation.
+            if self.event is None or timestamp > self.last_timestamp:
+                self.event_invalid = False
             self.last_timestamp = timestamp
             changed = previous != (asset, market_type) or bool(expired and asset)
             if changed:
@@ -249,8 +253,11 @@ class State:
     def finish_screen_rescan(self, request, now=None):
         """Consume a ticket and atomically re-evaluate the latest frame, still WAIT-only.
 
-        This cannot verify geometry, OCR, scale, timeframe, closure or source. It
-        is not K3 signal authorization. A ticket cannot cross a revoked lease.
+        The client-claimed acquisition time must be strictly after ticket issue,
+        not just after the baseline; this rejects delayed pre-ticket frames. The
+        client clock remains untrusted, so this cannot independently establish
+        freshness or verify geometry, OCR, scale, timeframe, closure or source.
+        It is not K3 signal authorization. A ticket cannot cross a revoked lease.
         """
         now = time.time() if now is None else now
         if (not isinstance(request, dict) or set(request) != {'lease', 'rescan', 'frame_id'} or
@@ -268,7 +275,8 @@ class State:
             current = lease['frame']
             if (not ticket['issued_at'] <= now <= ticket['expires_at'] or current is None or
                     current['geometry_status'] != 'PARTIAL' or current['frame_id'] != request['frame_id'] or
-                    current['frame_id'] <= ticket['frame_id'] or current['observed_at'] <= ticket['observed_at']):
+                    current['frame_id'] <= ticket['frame_id'] or current['observed_at'] <= ticket['observed_at'] or
+                    current['observed_at'] <= ticket['issued_at']):
                 raise ValueError('rescan stale, changed or incomplete')
             # State.lock covers comparison, all-gate evaluation and response snapshot.
             status = self._status(now, rescan_frame=current['frame_id'])
@@ -314,11 +322,9 @@ class State:
 
     def _status(self, now, tracker_evidence=None, timeframe_claim=None, rescan_frame=None):
         event = self.event
-        fresh = bool(event and -5 <= now - event['timestamp'] <= TTL)
-        asset = event['asset'] if fresh else ''
-        kind = event['market_type'] if fresh else 'UNKNOWN'
-        reason = ('OTC SIGNALS DISABLED — MARKET UNVERIFIED' if kind == 'OTC' else
-                  'NO VERIFIED BROKER PRICE OR LIVE FEED' if asset else 'MARKET UNKNOWN OR STALE')
+        if event and not -5 <= now - event['timestamp'] <= TTL:
+            self.event_invalid = True
+        fresh = bool(event and not self.event_invalid)
         # Called under State.lock: evaluate only ledger-issued client claims against current revision.
         # No client can choose evidence provenance, trust level or policy through this endpoint.
         lease = self.screen_lease
@@ -334,6 +340,18 @@ class State:
                                                     screen_claim=screen, tracker_evidence=tracker_evidence if screen else None,
                                                     timeframe_claim=timeframe_claim if screen else None,
                                                     rescan_frame=rescan_frame if screen else None)
+        if gate_report['provenance_status'] == 'EVIDENCE_STALE_OR_CLOCK_CHANGED':
+            self.event_invalid = True
+            fresh = False
+            # Do not leave screen evidence attached to a revoked header revision.
+            if self.screen_lease is not None:
+                self.screen_lease = None
+                screen = None
+                gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision)
+        asset = event['asset'] if fresh else ''
+        kind = event['market_type'] if fresh else 'UNKNOWN'
+        reason = ('OTC SIGNALS DISABLED — MARKET UNVERIFIED' if kind == 'OTC' else
+                  'NO VERIFIED BROKER PRICE OR LIVE FEED' if asset else 'MARKET UNKNOWN OR STALE')
         lifecycle = self.decisions.update(now=now, generation=self.generation, revision=self.observation_revision,
                                           asset=asset, market_type=kind, claimed_at=event['timestamp'] if event else now,
                                           provenance_status=gate_report['provenance_status'])

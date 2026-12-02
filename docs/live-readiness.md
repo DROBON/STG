@@ -2,6 +2,10 @@
 
 As of 2026-12-01, this project does **not** have a verified real Quotex feed or a verified device integration. Its application, bridge, bubble and dashboard stay WAIT-only. It does not execute trades, generate live CALL/PUT signals, or make accuracy or profit guarantees. Controlled tests use synthetic inputs only as tests; no fabricated market values are delivered as live data. Offline historical research is separately labeled and is not a Quotex signal or a validation of performance.
 
+## Freshness limitations
+
+An observed expiration or backwards wall-clock movement revokes the current header claim, associated screen lease and WAIT decision until a newer observation arrives; expiry or equal-timestamp replay cannot revive it. A diagnostic rescan frame must claim acquisition strictly after the server issued its ticket. These are conservative checks, not trusted clocks or independent proof of screen freshness; concurrency or clock correction may require a new observation. K3 and a verified live source remain incomplete.
+
 ## WAIT diagnostics
 
 The dashboard shows fixed Bengali labels for the complete 28-gate report and identifies blocked or unknown conditions, but does not render PASS as signal authorization. It rejects incomplete or inconsistent inventories and clears diagnostics offline or in the background. The Android bubble shows fixed guidance derived from allowlisted blockers. Optional capture metadata remains explicitly unverified. These displays do not establish that a source, market or candle is verified and do not unlock signals; see the latest evidence in `IMPLEMENTATION_CHECKPOINT.md`.

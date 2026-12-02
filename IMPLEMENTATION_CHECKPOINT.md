@@ -1,5 +1,11 @@
 # Advanced Candle Intelligence — resumable checkpoint
 
+## Freshness and rollback follow-up
+
+The WAIT-only screen rescan now rejects a later-numbered frame whose *client-claimed* capture time was before or at ticket issue; failed attempts consume the ticket. This closes a delayed-delivery gap, but a client clock is not independent evidence of freshness and K3 remains incomplete. The provenance ledger now permanently revokes a claim on observed expiry or backwards wall-clock movement; the bridge clears matching header/screen data and requires a newer timestamp/revision to recover. WAIT lifecycle also tracks its last check time, so an intra-lifetime clock rollback invalidates the active decision once. Wall-clock sampling order can conservatively invalidate an unverified observation under concurrent timing; a new observation is required. No screen image, OCR text or price is retained by these changes.
+
+Local verification: 183 Python tests, three controlled Node suites, HTTPS rescan test repeated 12 times, syntax/compile and diff checks passed. Tests use controlled data; no broker authenticity or physical Android device is established. Existing A–P status inventory is unchanged: D2/D3 remain externally blocked and A2, C2, C3, C5, E1, F1, G1, H1, I1, J1, K3, L2, M1, M2, O2 and P4 remain partial.
+
 ## Latest WAIT diagnostics follow-up
 
 On branch `arena/aeab445c-stg`, source `fe5fe25da2bac28292ac0f9c6f555583611a9d1c` added a Bengali/English dashboard explanation of the fixed 28-gate inventory. The dashboard verifies completeness, IDs, status, critical flags and consistent blocker list; rejects malformed/directional status, displays only fixed text, clears on background/offline, and never treats PASS as authorization. Optional screen metadata is displayed only as unverified, when bounded and accompanied by a WAIT response. Android bubble derives limited fixed Bengali guidance from allowlisted blocker IDs; malformed/empty lists remain incomplete, and WAIT is always enforced. This is user-facing diagnosis, not a trusted evidence producer or trading readiness.

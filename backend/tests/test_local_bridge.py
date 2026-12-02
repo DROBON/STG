@@ -313,7 +313,10 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(self.call('POST', '/api/screen/rescan/start', baseline, origin='https://evil.example')[0], 403)
         code, ticket = self.call('POST', '/api/screen/rescan/start', baseline)
         self.assertEqual(code, 200)
-        second = {**first, 'frame_id':2, 'observed_at_ms':now_ms + 1}
+        # Acquire the synthetic next frame after the ticket response, rather
+        # than backdating it to the first request's time.
+        time.sleep(0.01)  # Capture timestamps have millisecond resolution.
+        second = {**first, 'frame_id':2, 'observed_at_ms':int(time.time() * 1000)}
         self.assertEqual(self.call('POST', '/api/screen/frame', second)[0], 200)
         request = {'lease':lease, 'rescan':ticket['rescan'], 'frame_id':2}
         code, result = self.call('POST', '/api/screen/rescan/finish', request)

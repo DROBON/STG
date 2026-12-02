@@ -101,6 +101,7 @@ class LiveEvidenceLedger:
         self.last_claimed_at = None
         self.last_revision = 0
         self.claim = None
+        self.last_evaluated_at = None
         self.reason = 'NO_EVIDENCE'
 
     def record_client_claim(self, *, claimed_at, acquired_at, asset, market_type, generation, revision):
@@ -128,6 +129,7 @@ class LiveEvidenceLedger:
                 return
             self.claim = Claim(claimed_at, acquired_at, min(claimed_at + self.ttl, acquired_at + self.ttl),
                                asset, market_type, generation, revision, 'SCHEMA_CHECKED_UNVERIFIED')
+            self.last_evaluated_at = acquired_at
             self.reason = 'CLIENT_CLAIM'
 
     def evaluate(self, *, now, generation, revision, screen_claim=None, tracker_evidence=None, timeframe_claim=None, rescan_frame=None):
@@ -138,8 +140,14 @@ class LiveEvidenceLedger:
             reason = self.reason
             if claim is not None and (claim.generation != generation or claim.revision != revision):
                 claim = None; reason = 'REVISION_CHANGED'
-            if claim is not None and not claim.acquired_at <= now <= claim.expires_at:
-                claim = None; reason = 'EVIDENCE_STALE_OR_CLOCK_CHANGED'
+            if claim is not None and (not claim.acquired_at <= now <= claim.expires_at or
+                                      (self.last_evaluated_at is not None and now < self.last_evaluated_at)):
+                # Expiry or a backwards clock is terminal for this revision: the
+                # same claim must not reappear when wall time moves again.
+                claim = self.claim = None
+                reason = self.reason = 'EVIDENCE_STALE_OR_CLOCK_CHANGED'
+            elif claim is not None:
+                self.last_evaluated_at = now
             evidence = {}
             provenance = None
             if claim is not None:

@@ -77,9 +77,12 @@ class ProvenanceTests(unittest.TestCase):
         ledger = LiveEvidenceLedger(15); record(ledger)
         self.assertEqual(ledger.evaluate(now=115, generation=1, revision=1)['provenance_status'], 'CLIENT_CLAIM')
         self.assertEqual(ledger.evaluate(now=115.001, generation=1, revision=1)['provenance_status'], 'EVIDENCE_STALE_OR_CLOCK_CHANGED')
-        self.assertEqual(ledger.evaluate(now=99, generation=1, revision=1)['provenance_status'], 'EVIDENCE_STALE_OR_CLOCK_CHANGED')
-        self.assertEqual(ledger.evaluate(now=100, generation=2, revision=1)['provenance_status'], 'REVISION_CHANGED')
-        self.assertEqual(ledger.evaluate(now=100, generation=1, revision=2)['provenance_status'], 'REVISION_CHANGED')
+        self.assertEqual(ledger.evaluate(now=100, generation=1, revision=1)['provenance_status'], 'EVIDENCE_STALE_OR_CLOCK_CHANGED')
+        other = LiveEvidenceLedger(15); record(other)
+        self.assertEqual(other.evaluate(now=100, generation=2, revision=1)['provenance_status'], 'REVISION_CHANGED')
+        self.assertEqual(other.evaluate(now=100, generation=1, revision=2)['provenance_status'], 'REVISION_CHANGED')
+        self.assertEqual(other.evaluate(now=99, generation=1, revision=1)['provenance_status'], 'EVIDENCE_STALE_OR_CLOCK_CHANGED')
+        self.assertEqual(other.evaluate(now=100, generation=1, revision=1)['provenance_status'], 'EVIDENCE_STALE_OR_CLOCK_CHANGED')
         record(ledger, claimed=100, acquired=101, revision=2)
         self.assertEqual(ledger.evaluate(now=101, generation=1, revision=2)['provenance_status'], 'REPLAYED_OR_OUT_OF_ORDER_CLAIM')
         record(ledger, claimed=102, acquired=102, revision=2)
@@ -88,6 +91,16 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual(ledger.evaluate(now=102, generation=1, revision=3)['provenance_status'], 'STALE_OR_FUTURE_CLAIM')
         record(ledger, claimed=102, acquired=102, revision=4)
         self.assertEqual(ledger.evaluate(now=102, generation=1, revision=4)['provenance_status'], 'CLIENT_CLAIM')
+
+    def test_mid_lifetime_clock_rollback_revokes_claim_until_new_revision(self):
+        ledger = LiveEvidenceLedger(15); record(ledger)
+        self.assertEqual(ledger.evaluate(now=105, generation=1, revision=1)['provenance_status'], 'CLIENT_CLAIM')
+        self.assertEqual(ledger.evaluate(now=103, generation=1, revision=1)['provenance_status'], 'EVIDENCE_STALE_OR_CLOCK_CHANGED')
+        report = ledger.evaluate(now=106, generation=1, revision=1)
+        self.assertEqual(report['provenance_status'], 'EVIDENCE_STALE_OR_CLOCK_CHANGED')
+        self.assertTrue(all(g['provenance'] is None for g in report['gates']))
+        record(ledger, claimed=107, acquired=107, revision=2)
+        self.assertEqual(ledger.evaluate(now=107, generation=1, revision=2)['provenance_status'], 'CLIENT_CLAIM')
 
     def test_invalid_claim_and_cross_market_are_not_promoted(self):
         ledger = LiveEvidenceLedger(15)
