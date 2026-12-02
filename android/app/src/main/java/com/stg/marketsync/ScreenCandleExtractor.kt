@@ -51,3 +51,35 @@ object ScreenCandleExtractor {
             "Color geometry only; no verified OHLC, candle closure, time, chart identity or calibrated confidence")
     }
 }
+
+/**
+ * Fail-closed layout change detector for opted-in screen observations. Matching
+ * colored shapes is not proof of chart identity, scale, fresh data or closure.
+ * No pixel data or prices are retained. Confined to the capture worker.
+ */
+class ChartLayoutGuard {
+    data class Observation(val state: String, val reason: String)
+    private data class Layout(val width: Int, val height: Int, val fixedShapes: List<ScreenCandleExtractor.Shape>, val lastX: Pair<Int, Int>)
+    private var prior: Layout? = null
+    fun reset() { prior = null }
+
+    fun observe(width: Int, height: Int, shapes: List<ScreenCandleExtractor.Shape>): Observation {
+        if (width !in 1..4096 || height !in 1..4096 || shapes.size !in 2..128 ||
+            shapes.any { it.clipped || it.left < 0 || it.right >= width || it.left > it.right ||
+                it.top < 0 || it.bottom >= height || it.top > it.bodyTop || it.bodyTop > it.bodyBottom ||
+                it.bodyBottom > it.bottom || it.direction !in setOf("BULLISH_COLOR", "BEARISH_COLOR") ||
+                it.status != "PARTIAL" || it.completion != "UNKNOWN" } ||
+            shapes.zipWithNext().any { (a, b) -> a.right >= b.left }) {
+            reset(); return Observation("UNKNOWN", "Missing, clipped or ambiguous geometry; no layout continuity")
+        }
+        // The rightmost candidate can evolve. All other color geometry and the
+        // rightmost horizontal position must agree exactly; no fuzzy alignment,
+        // implicit chart scrolling or scale reconstruction is attempted.
+        val current = Layout(width, height, shapes.dropLast(1).toList(), Pair(shapes.last().left, shapes.last().right))
+        val previous = prior
+        prior = current
+        if (previous == null) return Observation("BASELINE", "First layout sample; identity and scale unknown")
+        if (previous != current) return Observation("CHANGED", "Geometry changed; discard previous manual scale and reacquire")
+        return Observation("STABLE_UNVERIFIED", "Geometry matched twice; chart identity, scale and candle closure remain unknown")
+    }
+}

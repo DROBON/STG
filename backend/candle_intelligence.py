@@ -131,6 +131,10 @@ class ScreenCandleTracker:
             end = bar['t'] + dt.timedelta(seconds=self.period)
             if seen < bar['t'] or (frame['closure'] == 'FORMING' and seen >= end) or (frame['closure'] == 'CLOSED_CLAIM' and seen < end):
                 return self._invalidate('CANDLE_TIME_OR_CLOSURE_CONFLICT')
+            # A newly delivered frame can depict an arbitrarily old historical
+            # chart. Fresh frame arrival alone must not revive an old bar claim.
+            if seen >= end + dt.timedelta(seconds=self.period):
+                return self._invalidate('CANDLE_OBSERVATION_TOO_OLD')
             previous = self.current
             if previous is not None:
                 if scale != previous['scale']:

@@ -1,5 +1,11 @@
 # Advanced Candle Intelligence — resumable checkpoint
 
+## Batch A Android layout guard follow-up
+
+Started at clean `19602949bcee3a71769f2b69d9c5941b30d1ff15` on `arena/aeab445c-stg`, matching origin. Baseline 226 Python and four Node suites passed. `ScreenCaptureService.kt` now requires two matching non-clipped layout samples before consuming a separately consented manual one-frame scale. `ChartLayoutGuard` compares fixed earlier candle geometry and the latest candidate's horizontal position; detected scroll/zoom/layout/scale-like geometry changes, ambiguous frames, pause or market revision clear the pending scale, suppress estimates and remain WAIT. It can false-block and cannot detect every rescale or prove chart identity, scale, OHLC, closure or source. Existing screen service remains unanchored; no timestamps or closed candles are fabricated. `ScreenCandleTracker` now also rejects an old candle claim delivered in a fresh frame after a full further timeframe. Synthetic Kotlin/Python tests cover changes, ambiguity, stale claims and no verified promotion. Android debug version is 0.13.0/code 13. Local Java/SDK/adb and a device are unavailable; see final report for CI outcome.
+
+Still partial: Android anchored source/timeframe/candle identity and closure, verified dynamic scale handling, full durable pattern and zone lifecycle, and persistent multi-timeframe context. No live signal or unverified market promotion was introduced. Prior fixed completion weights/statuses remain unchanged; Batch A remains open. No Batch B or C work was started.
+
 ## Batch A continuation — imported hypothesis transitions
 
 Started at the reported `7798222feb131d994f3d496bb7a39efcc48e4c72` on `arena/aeab445c-stg`, clean and matching origin. Baseline: 217 Python tests, four Node suites. This continuation did not start new Batch B/C work. The anchored Android tracker remains unconnected to a verified chart source, and rotation/scale/closure still cannot be independently established; existing code conservatively restarts on resize and retains UNKNOWN. No device, Java/SDK/adb or authorized broker-compatible source is available here.

@@ -10,7 +10,7 @@ Eighteen equally weighted whole-requirement groups: A1–A5, B1–B7 and C1–C6
 
 | Group | Status | Current code/test evidence and missing work |
 |---|---|---|
-| A1 Candle engine | PARTIAL | `ScreenCandleTracker`, `test_screen_candle_tracker.py`: claims only; no verified Android anchoring, closure, scale or device proof. |
+| A1 Candle engine | PARTIAL | `ScreenCandleTracker`, `ChartLayoutGuard`, `ScreenCaptureService.kt`; `test_screen_candle_tracker.py` and `ChartLayoutGuardTest.kt` cover stale bars, geometry changes and resets. Claims only; no verified Android anchoring, closure, scale or device proof. |
 | A2 Indicators | PARTIAL | `indicators.py`, `test_indicators.py`, NORMAL replay: causal historical indicators only; no verified live integration. |
 | A3 Patterns | PARTIAL | `candle_intelligence.py`, `test_chart_pattern_shapes.py`: causal historical shapes; incomplete validated lifecycle. |
 | A4 Structure/zones | PARTIAL | `causal_price_context`, candle intelligence tests: prior pivot heuristics only; durable lifecycle and multi-timeframe absent. |
@@ -33,7 +33,7 @@ The binary complete-group closure count is **0/18 (0%)** for full implementation
 
 | Requirement | Status | Current code | Existing tests | Missing integration / evidence |
 |---|---|---|---|---|
-| A Anchored Android tracker | PARTIAL | `ScreenCaptureService.kt`, `ScreenPriceEstimate.kt`, `candle_intelligence.ScreenCandleTracker` | `test_screen_candle_tracker.py`, Kotlin capture policies | No verified chart/scale identity or anchored Android continuity/closure; device required. |
+| A Anchored Android tracker | PARTIAL | `ScreenCaptureService.kt`, `ScreenPriceEstimate.kt`, `ChartLayoutGuard`, `candle_intelligence.ScreenCandleTracker` | `test_screen_candle_tracker.py`, `ChartLayoutGuardTest.kt`, Kotlin capture policies | Geometry guard rejects detected changes, not proof of chart/scale identity; Android continuity/closure and device validation still absent. |
 | B Demo/Real isolation | PARTIAL | `detection_history.ResearchOutcomeHistory`, personal replay, `local_bridge.py`, `history.js` | `test_research_outcome_history.py`, HTTPS and UI tests | Outcome HTTP and database reads default to UNKNOWN and reject unscoped all-account reads; conflicting labelled CSV rejects before calculation; live Android and legacy observation/WAIT records UNKNOWN; selection is not authentication. |
 | C 28 trusted gates | PARTIAL | `critical_gates.py`, `gate_evaluation.py`, `evidence_provenance.py`, [per-gate audit](gate-evidence-audit.md) | `test_gate_evaluation.py`, `test_evidence_provenance.py` | Rules exist; trustworthy evidence issuers/policies and live publisher absent. |
 | D K3 | PARTIAL | `local_bridge.py` rescan, `DiagnosticRescan.kt` | `test_screen_bridge.py`, Kotlin rescan tests | Ticket is diagnostic only; no independently fresh, source-authenticated atomic candidate acquisition. |

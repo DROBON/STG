@@ -52,6 +52,18 @@ class ScreenCandleTrackerTests(unittest.TestCase):
         self.assertEqual(tracker.observe(value, value['observed_at'])['reason'], 'TIMEFRAME_UNKNOWN')
         self.assertIsNone(tracker.candle_gate_evidence())
 
+    def test_fresh_frame_cannot_resurrect_an_old_bar_claim(self):
+        for closure in ('UNKNOWN', 'CLOSED_CLAIM'):
+            tracker = ScreenCandleTracker('EUR/USD', 'NORMAL', 60, 5)
+            old = frame(1, 120, market_type='NORMAL', closure=closure)
+            result = run(tracker, old)
+            self.assertEqual(result['reason'], 'CANDLE_OBSERVATION_TOO_OLD')
+            self.assertEqual(result['decision'], 'WAIT')
+            self.assertIsNone(tracker.candle_gate_evidence())
+            recent = frame(2, 121, start='2026-01-01T00:02:00Z', market_type='NORMAL')
+            self.assertEqual(run(tracker, recent)['status'], 'TRACKING')
+            self.assertEqual(tracker.candle_gate_evidence().quality, 'UNVERIFIED')
+
     def test_forming_to_repeated_closure_to_contiguous_next(self):
         first = run(self.tracker, frame(1, 1)); self.assertEqual(first['closure'], 'FORMING')
         second = run(self.tracker, frame(2, 2, high='1.3', low='.8', close='1.2'))
