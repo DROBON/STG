@@ -276,6 +276,21 @@ class ScreenBridgeTests(unittest.TestCase):
             self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':6}, self.now + 5)
         self.assertEqual(self.s.status(self.now + 5)['signal'], 'WAIT')
 
+    def test_rescan_cannot_cross_sampled_unknown_or_failed_ocr(self):
+        for bad in ('OCR_UNKNOWN', 'OCR_FAILED'):
+            with self.subTest(ocr=bad):
+                state = State(); state.update(event(self.now), self.now); lease = start(state, self.now)
+                state.screen_frame(frame(lease, 1, self.now), self.now)
+                ticket = state.start_screen_rescan({'lease':lease, 'frame_id':1}, self.now)['rescan']
+                state.screen_frame(frame(lease, 2, self.now + 1, ocr_status=bad), self.now + 1)
+                with self.assertRaises(ValueError): state.start_screen_rescan({'lease':lease, 'frame_id':2}, self.now + 1)
+                state.screen_frame(frame(lease, 3, self.now + 2), self.now + 2)
+                with self.assertRaises(ValueError): state.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':3}, self.now + 2)
+                ticket = state.start_screen_rescan({'lease':lease, 'frame_id':3}, self.now + 2)['rescan']
+                state.screen_frame(frame(lease, 4, self.now + 3, ocr_status='NOT_SAMPLED'), self.now + 3)
+                self.assertEqual(state.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':4}, self.now + 3)['state'], 'WAIT')
+                self.assertEqual(state.status(self.now + 3)['signal'], 'WAIT')
+
     def test_rescan_invalidates_on_revision_blank_expiry_and_stale_latest_frame(self):
         lease = start(self.s, self.now)
         self.s.screen_frame(frame(lease, 1, self.now), self.now)

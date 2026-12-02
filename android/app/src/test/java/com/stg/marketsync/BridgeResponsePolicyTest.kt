@@ -76,6 +76,14 @@ class BridgeResponsePolicyTest {
         assertNull(count(shapes = listOf("BULLISH_ENGULFING"))) // requires prior candle
         assertNull(count(shapes = listOf("DOJI", "DOJI"))); assertNull(count(shapes = null))
     }
+    @Test fun interveningBadFramesBreakContinuityBeforeQueueCoalescing() {
+        for (ocr in listOf("DISABLED", "NOT_SAMPLED", "OCR_ESTIMATE"))
+            assertFalse(BridgeResponsePolicy.screenFrameBreaksContinuity("PARTIAL", ocr))
+        for (ocr in listOf("OCR_UNKNOWN", "OCR_FAILED", "MALFORMED"))
+            assertTrue(BridgeResponsePolicy.screenFrameBreaksContinuity("PARTIAL", ocr))
+        for (geometry in listOf("INVALID", "MISSING", "BLANK_FRAME", "UNCHANGED_UNVERIFIED", "UNKNOWN"))
+            assertTrue(BridgeResponsePolicy.screenFrameBreaksContinuity(geometry, "OCR_ESTIMATE"))
+    }
     @Test fun chartSessionRequiresUuidTimeframeAndEligibleGeometry() {
         val id = "12345678-1234-4abc-8def-123456789abc"
         assertTrue(BridgeResponsePolicy.screenChartSessionAllowed(null, null, "INVALID"))

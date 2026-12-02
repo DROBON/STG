@@ -227,7 +227,7 @@ class State:
             # No claim on a frame is not evidence that the chart stayed put.
             ticket = lease['rescan']
             current_scope = chart_session if has_chart_session else None
-            if (request['geometry_status'] != 'PARTIAL' or
+            if (request['geometry_status'] != 'PARTIAL' or request['ocr_status'] in ('OCR_UNKNOWN', 'OCR_FAILED') or
                     (ticket is not None and ticket['chart_session_claim'] != current_scope)):
                 lease['rescan'] = None
             lease['frame'] = {'frame_id':request['frame_id'], 'observed_at':observed_at, 'acquired_at':now,
@@ -282,7 +282,8 @@ class State:
             lease = self.screen_lease
             if (lease is None or not hmac.compare_digest(lease['id'], request['lease']) or
                     lease['frame'] is None or lease['frame']['frame_id'] != request['frame_id'] or
-                    lease['frame']['geometry_status'] != 'PARTIAL'):
+                    lease['frame']['geometry_status'] != 'PARTIAL' or
+                    lease['frame']['ocr_status'] in ('OCR_UNKNOWN', 'OCR_FAILED')):
                 raise ValueError('rescan baseline unavailable')
             token = secrets.token_hex(16)
             context = lease['frame']['chart_context']

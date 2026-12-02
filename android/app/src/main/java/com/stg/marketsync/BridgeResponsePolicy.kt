@@ -70,6 +70,10 @@ object BridgeResponsePolicy {
         return shapes.size
     }
 
+    /** Intervening invalid observations cancel queued/in-flight diagnostics even if coalesced. */
+    fun screenFrameBreaksContinuity(geometry: String, ocr: String): Boolean =
+        geometry != "PARTIAL" || ocr !in setOf("DISABLED", "NOT_SAMPLED", "OCR_ESTIMATE")
+
     fun screenChartSessionAllowed(session: String?, seconds: Int?, geometry: String): Boolean =
         session == null || (seconds != null && screenTimeframeAllowed(seconds, geometry) &&
             session.matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")))

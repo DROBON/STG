@@ -426,6 +426,28 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(rescan_gate['provenance']['status'], 'CLIENT_CLAIM')
         self.assertEqual(self.call('POST', '/api/screen/rescan/finish', request)[0], 400)
 
+    def test_https_unknown_ocr_invalidates_diagnostic_ticket(self):
+        code, response = self.call('POST', '/api/detection/event', event())
+        self.assertEqual(code, 200)
+        status = response['status']
+        code, lease_result = self.call('POST', '/api/screen/start',
+            {'instance':status['observation_instance'], 'revision':status['observation_revision']})
+        self.assertEqual(code, 200); lease = lease_result['lease']
+        first = {'lease':lease, 'frame_id':1, 'observed_at_ms':int(time.time() * 1000),
+                 'geometry_status':'PARTIAL', 'candidates':1, 'ocr_status':'OCR_ESTIMATE'}
+        self.assertEqual(self.call('POST', '/api/screen/frame', first)[0], 200)
+        code, ticket = self.call('POST', '/api/screen/rescan/start', {'lease':lease, 'frame_id':1})
+        self.assertEqual(code, 200); time.sleep(0.01)
+        unknown = {**first, 'frame_id':2, 'observed_at_ms':int(time.time() * 1000), 'ocr_status':'OCR_UNKNOWN'}
+        self.assertEqual(self.call('POST', '/api/screen/frame', unknown)[0], 200)
+        self.assertEqual(self.call('POST', '/api/screen/rescan/start', {'lease':lease, 'frame_id':2})[0], 400)
+        time.sleep(0.01)
+        current = {**first, 'frame_id':3, 'observed_at_ms':int(time.time() * 1000)}
+        self.assertEqual(self.call('POST', '/api/screen/frame', current)[0], 200)
+        self.assertEqual(self.call('POST', '/api/screen/rescan/finish',
+            {'lease':lease, 'rescan':ticket['rescan'], 'frame_id':3})[0], 400)
+        self.assertEqual(self.call('GET', '/api/status')[1]['status']['signal'], 'WAIT')
+
     def test_https_rescan_rejects_delayed_pre_ticket_frame(self):
         code, response = self.call('POST', '/api/detection/event', event())
         self.assertEqual(code, 200)

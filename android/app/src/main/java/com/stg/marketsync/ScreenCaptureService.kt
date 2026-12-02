@@ -69,6 +69,7 @@ class ScreenCaptureService : Service() {
     private var hashMarketRevision = -1L
     private val marketListener: (MarketState.Snapshot) -> Unit = {
         workerHandler.post { diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset() }
+        if (active && !paused && sendDiagnostics) BackendBridge.invalidateScreenDiagnostics()
         if (active && !paused && ScreenObservationState.current.status in setOf("PARTIAL", "MISSING", "INVALID"))
             ScreenObservationState.set(ScreenObservationState.Snapshot("RESYNC_REQUIRED", "Market observation changed; waiting for a fresh frame"))
     }
@@ -88,9 +89,11 @@ class ScreenCaptureService : Service() {
                 val interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
                 if (locked || !interactive) { fail("INTERRUPTED", "Screen locked or off; permission must be requested again"); return }
                 val m = MarketState.current
-                if (!ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this@ScreenCaptureService), m.detection, m.type, m.pair, m.timestamp, System.currentTimeMillis(), allowOtc) &&
-                    ScreenObservationState.current.status in setOf("PARTIAL", "MISSING"))
-                    ScreenObservationState.set(ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Selected supported market header not currently observed; old results discarded"))
+                if (!ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this@ScreenCaptureService), m.detection, m.type, m.pair, m.timestamp, System.currentTimeMillis(), allowOtc)) {
+                    if (sendDiagnostics) BackendBridge.invalidateScreenDiagnostics()
+                    if (ScreenObservationState.current.status in setOf("PARTIAL", "MISSING"))
+                        ScreenObservationState.set(ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Selected supported market header not currently observed; old results discarded"))
+                }
                 if (SystemClock.elapsedRealtime() - lastFrame > 10000) { fail("INTERRUPTED", "No readable frames; permission must be requested again"); return }
             }
             main.postDelayed(this, 2000)
@@ -215,8 +218,10 @@ class ScreenCaptureService : Service() {
                     if (!ScreenObservationPolicy.mayInspectWithOtcOptIn(BridgeConfig.enabled(this), observed.detection,
                             observed.type, observed.pair, observed.timestamp, System.currentTimeMillis(), allowOtc)) {
                         diagnosticRescan.reset(); chartLayout.reset(); chartIdentity.reset(); estimateInputs = null
-                        main.post { if (active && !paused && generation == rev) ScreenObservationState.set(
-                            ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Explicit NORMAL market header not observed or OTC excluded; no pixels inspected.")) }
+                        main.post { if (active && !paused && generation == rev) {
+                            if (sendDiagnostics) BackendBridge.invalidateScreenDiagnostics()
+                            ScreenObservationState.set(ScreenObservationState.Snapshot("WAITING_FOR_TARGET", "Explicit NORMAL market header not observed or OTC excluded; no pixels inspected."))
+                        } }
                         return@use
                     }
                     if (image.width != width || image.height != height) { main.post { fail("RESYNC_REQUIRED", "Capture size changed") }; return@use }
@@ -403,6 +408,12 @@ class ScreenCaptureService : Service() {
                 published = true
             }
         }
+        // This runs for every published frame, not just throttled submissions.
+        // Otherwise the latest-only network queue could hide an intervening
+        // blank, invalid or sampled-unknown frame from the rescan ticket.
+        if (active && !paused && generation == rev && sendDiagnostics &&
+            (!published || BridgeResponsePolicy.screenFrameBreaksContinuity(snapshot.status, snapshot.ocrStatus)))
+            BackendBridge.invalidateScreenDiagnostics()
         if (published && sendDiagnostics && snapshot.frameId > 0 &&
             (estimate != null || timeframeSeconds != null || snapshot.status != lastDiagnosticStatus || acquiredAt - lastDiagnosticSent >= 4000L)) {
             lastDiagnosticSent = acquiredAt; lastDiagnosticStatus = snapshot.status

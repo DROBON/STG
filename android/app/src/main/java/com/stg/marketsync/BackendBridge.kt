@@ -122,11 +122,25 @@ object BackendBridge {
         screenEpoch += 1; screenEnabled = true; screenPending = null; screenLease = null; screenRescan = null
     }
 
-    @Synchronized fun disableScreenDiagnostics() {
-        screenEnabled = false; screenEpoch += 1; screenPending = null
+    /** Cancel in-flight and queued work before an intervening invalid frame can be coalesced away.
+     * A stop is best effort: an already delivered response cannot be recalled. */
+    @Synchronized fun invalidateScreenDiagnostics() {
+        if (!screenEnabled) return
+        retireScreenLease()
+    }
+
+    // Caller holds this object's lock. The serial executor sends the best-effort
+    // stop after earlier work; a stop for an old lease cannot revoke a new one.
+    private fun retireScreenLease() {
+        screenEpoch += 1; screenPending = null
         screenConnection?.disconnect()
         val old = screenLease; screenLease = null; screenRescan = null
         if (old != null) screenExecutor.execute { try { screenRequest(old.config, "/api/screen/stop", JSONObject().put("lease", old.id), null) } catch (_: Exception) {} }
+    }
+
+    @Synchronized fun disableScreenDiagnostics() {
+        screenEnabled = false
+        retireScreenLease()
     }
 
     @Synchronized fun submitScreenDiagnostics(context: Context, market: VersionedState.Capture<MarketState.Snapshot>,
@@ -175,7 +189,13 @@ object BackendBridge {
                         try { screenRequest(config, "/api/screen/stop", JSONObject().put("lease", id), null) } catch (_: Exception) {}
                         continue
                     }
-                    synchronized(this) { if (screenEnabled && screenEpoch == work.epoch) { screenLease = lease; screenRescan = null } }
+                    val installed = synchronized(this) {
+                        if (screenEnabled && screenEpoch == work.epoch) { screenLease = lease; screenRescan = null; true } else false
+                    }
+                    if (!installed) {
+                        try { screenRequest(config, "/api/screen/stop", JSONObject().put("lease", id), null) } catch (_: Exception) {}
+                        continue
+                    }
                 }
                 val chosenLease = lease ?: error("Screen lease unavailable")
                 val body = JSONObject().put("lease", chosenLease.id).put("frame_id", work.frameId).put("observed_at_ms", work.observedAt)
