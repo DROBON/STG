@@ -91,6 +91,18 @@
           (gates ? ` · research gates: ${gates}` : '');
         list.append(line);
       }
+      if (Array.isArray(data.zone_lifecycles)) {
+        for (const item of data.zone_lifecycles.slice(0,100)) {
+          if (!item || item.account_context_claim !== account || item.market_type_claim !== 'NORMAL' || item.asset_claim !== asset ||
+              item.period_seconds !== period || item.classification !== 'HISTORICAL_UNVERIFIED_PIVOT_ZONE' ||
+              item.confirmation !== 'UNCONFIRMED' || item.decision !== 'BLOCK' ||
+              !['SUPPORT','RESISTANCE','SUPPLY_PROXY','DEMAND_PROXY'].includes(item.kind) ||
+              !['UNRESOLVED','INVALIDATED','EXPIRED'].includes(item.status) || !Number.isInteger(item.strength) || item.strength < 1 || item.strength > 100) continue;
+          const row = document.createElement('li');
+          row.textContent = `OFFLINE PIVOT ZONE · ${item.kind} · ${item.status} · heuristic strength ${item.strength} · unconfirmed, not a signal`;
+          list.append(row);
+        }
+      }
       if (Array.isArray(data.multi_timeframe_disagreements)) {
         for (const item of data.multi_timeframe_disagreements.slice(0,100)) {
           if (!item || item.account_context_claim !== account || item.market_type_claim !== 'NORMAL' || item.asset_claim !== asset ||
@@ -153,7 +165,10 @@
       const patternMessages = {DISABLED:'Pattern recording is off.', RECORDED:'Pattern history saved.',
         ALREADY_RECORDED:'Pattern history already recorded.', NO_PATTERNS:'No shapes to record.', ERROR:'Pattern history could not be saved.'};
       const patternMessage = patternMessages[data.pattern_history_status] || 'Pattern history status unavailable.';
-      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${account} (user claim) · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. ${historyMessage} ${earlyMessage} ${mtfMessage} ${patternMessage} Not live, not trading advice.`;
+      const zoneMessages = {DISABLED:'Zone recording is off.', RECORDED:'Zone history saved.',
+        ALREADY_RECORDED:'Zone history already recorded.', NO_ZONES:'No zones to record.', ERROR:'Zone history could not be saved.'};
+      const zoneMessage = zoneMessages[data.zone_history_status] || 'Zone history status unavailable.';
+      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${account} (user claim) · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. ${historyMessage} ${earlyMessage} ${mtfMessage} ${patternMessage} ${zoneMessage} Not live, not trading advice.`;
     } catch (_) {
       if (!document.hidden && version === requestVersion) clear('Import failed or unavailable. Verify CSV, market claim, size, pair and timeframe.');
     } finally {

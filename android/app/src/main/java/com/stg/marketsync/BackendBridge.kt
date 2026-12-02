@@ -187,6 +187,10 @@ object BackendBridge {
                     response.optString("observation_instance") == snapshot.bridgeInstance &&
                     response.optLong("observation_revision", -1) == snapshot.bridgeRevision &&
                     diagnostic.optLong("frame_id", -1) == work.frameId && diagnostic.optString("classification") == "CLIENT_CLAIM")
+                val tracking = diagnostic.optJSONObject("candle_tracking")
+                val candleState = BridgeResponsePolicy.screenCandleTracking(tracking?.optString("status"), tracking?.optString("identity"),
+                    tracking?.optString("timeframe"), tracking?.optString("scale"), tracking?.optString("closure"),
+                    tracking?.optString("decision"), work.geometry, work.estimate != null)
                 var rechecked = false
                 // A server-side diagnostic recheck consumes a ticket against a later
                 // frame while holding its revision lock; it can never authorize a signal.
@@ -218,9 +222,10 @@ object BackendBridge {
                         }
                     } catch (_: Exception) { /* No diagnostic ticket; never change WAIT. */ }
                 }
-                if (currentScreen(work)) work.result(if (rechecked)
-                    "Backend WAIT: a newer unverified frame was rechecked; source, timeframe and closure remain unknown."
-                    else "Backend WAIT: screen metadata is an unverified client claim; candle time, scale and closure unknown.")
+                if (currentScreen(work)) work.result((if (rechecked)
+                    "Backend WAIT: a newer unverified frame was rechecked."
+                    else "Backend WAIT: screen metadata is an unverified client claim.") +
+                    " Candle state $candleState; identity, timeframe, scale and closure UNKNOWN; no signal.")
             } catch (_: Exception) {
                 synchronized(this) { if (screenEpoch == work.epoch) { screenLease = null; screenRescan = null } }
                 if (currentScreen(work)) work.result("Backend screen diagnostic unavailable; WAIT. Retry on a later frame.")

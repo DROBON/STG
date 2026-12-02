@@ -241,7 +241,34 @@ class TlsIntegrationTests(unittest.TestCase):
         return self.raw_call('POST', '/dashboard/login', urlencode({'token': self.token}),
                              {'Origin': origin, 'Content-Type': 'application/x-www-form-urlencoded'})
 
+    def test_zone_https_replay_history_recovery_and_otc_boundary(self):
+        with self.server.session_lock: self.server.login_attempts.clear()  # independent fixture, not a production bypass
+        from backend.zone_history import ZoneHistory
+        from backend.tests.test_zone_history import csv_data
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'zones.sqlite3'
+            self.server.zone_history = ZoneHistory(path)
+            self.addCleanup(setattr, self.server, 'zone_history', None)
+            self.assertEqual(self.raw_call('GET', '/api/dashboard/zone-history?account_context=DEMO')[0], 401)
+            _, headers, _ = self.login(); cookie = headers['Set-Cookie'].split(';', 1)[0]
+            auth = {'Cookie':cookie, 'Origin':f'https://127.0.0.1:{self.server.server_port}', 'Content-Type':'application/json'}
+            payload = {'csv':csv_data(6), 'asset':'EUR/USD', 'market_type':'NORMAL', 'period_seconds':60, 'account_context':'DEMO'}
+            code, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)
+            self.assertEqual((code,json.loads(raw)['research']['zone_history_status']), (200,'RECORDED'))
+            self.server.zone_history = ZoneHistory(path)
+            self.assertEqual(len(self.call('GET', '/api/zone-history?account_context=DEMO')[1]['zones']), 2)
+            self.assertEqual(self.call('GET', '/api/zone-history?account_context=REAL')[1]['zones'], [])
+            self.assertEqual(self.call('GET', '/api/zone-history')[0], 400)
+            payload['csv'] = csv_data()
+            code, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)
+            self.assertEqual((code,json.loads(raw)['research']['zone_history_status']), (200,'RECORDED'))
+            self.assertTrue(all(r['status'] == 'INVALIDATED' for r in self.call('GET', '/api/zone-history?account_context=DEMO')[1]['zones']))
+            payload['csv'] = csv_data(6).replace('NORMAL,DEMO', 'OTC,DEMO', 1)
+            self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)[0], 400)
+            self.assertEqual(self.server.state.status()['signal'], 'WAIT')
+
     def test_pattern_https_replay_history_recovery_and_scope(self):
+        with self.server.session_lock: self.server.login_attempts.clear()
         from backend.pattern_history import PatternHistory
         from backend.tests.test_pattern_history import data
         with tempfile.TemporaryDirectory() as directory:
@@ -267,6 +294,7 @@ class TlsIntegrationTests(unittest.TestCase):
             self.assertEqual(self.server.state.status()['signal'], 'WAIT')
 
     def test_multi_timeframe_https_history_recovery_and_otc_boundary(self):
+        with self.server.session_lock: self.server.login_attempts.clear()
         from backend.multi_timeframe_history import MultiTimeframeHistory
         from backend.tests.test_multi_timeframe_replay import PRIMARY, SECOND
         with tempfile.TemporaryDirectory() as directory:

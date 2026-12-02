@@ -42,6 +42,19 @@ object BridgeResponsePolicy {
             high >= open && high >= low && high >= close && low <= open && low <= close
         } catch (_: Exception) { false }
     }
+    // A backend response is only a same-frame client diagnostic. Neither a
+    // matching layout nor a valid OHLC claim verifies chart or candle identity.
+    fun screenCandleTracking(status: String?, identity: String?, timeframe: String?, scale: String?, closure: String?,
+                             decision: String?, geometry: String, estimateSent: Boolean): String {
+        if (identity != "UNKNOWN" || timeframe != "UNKNOWN" || scale != "UNKNOWN" || closure != "UNKNOWN" || decision != "WAIT") return "UNKNOWN"
+        return when {
+            status == "UNANCHORED" && geometry == "PARTIAL" && estimateSent -> "UNANCHORED"
+            status == "INVALID" && geometry != "PARTIAL" -> "INVALID"
+            status == "UNKNOWN" -> "UNKNOWN"
+            else -> "UNKNOWN"
+        }
+    }
+
     fun screenTimeframeAllowed(seconds: Int?, geometry: String): Boolean =
         seconds == null || (geometry == "PARTIAL" && seconds in setOf(60, 180, 300, 900, 1800, 3600, 14400))
 

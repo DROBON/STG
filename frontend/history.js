@@ -148,6 +148,49 @@
     });
     refreshEarly(); setInterval(refreshEarly, 15000);
   }
+  const zoneStatus = document.getElementById('zone-status');
+  const zoneList = document.getElementById('zone-list');
+  const zoneAccount = document.getElementById('zone-account');
+  if (zoneStatus && zoneList && zoneAccount) {
+    let version = 0, controller = null;
+    const clearZones = msg => { zoneList.replaceChildren(); zoneStatus.textContent = msg; };
+    async function refreshZones() {
+      const account = zoneAccount.value, captured = ++version;
+      if (controller) controller.abort();
+      if (document.hidden || !['DEMO','REAL'].includes(account)) { clearZones('Zone history hidden.'); return; }
+      const request = new AbortController(); controller = request;
+      const timer = setTimeout(() => request.abort(), 4000);
+      try {
+        const response = await fetch('/api/dashboard/zone-history?account_context=' + account,
+          {cache:'no-store', credentials:'same-origin', signal:request.signal});
+        if (!response.ok) throw new Error('unavailable');
+        const data = await response.json();
+        if (document.hidden || captured !== version) return;
+        if (!data.enabled) { clearZones('Zone recording is off.'); return; }
+        if (!Array.isArray(data.zones)) throw new Error('invalid');
+        zoneList.replaceChildren();
+        for (const item of data.zones.slice(0,30)) {
+          if (!item || item.account_context_claim !== account || item.market_type_claim !== 'NORMAL' ||
+              !/^[A-Z]{3}\/[A-Z]{3}$/.test(item.asset_claim) || !['SUPPORT','RESISTANCE','SUPPLY_PROXY','DEMAND_PROXY'].includes(item.kind) ||
+              item.classification !== 'HISTORICAL_UNVERIFIED_PIVOT_ZONE' || item.confirmation !== 'UNCONFIRMED' ||
+              item.decision !== 'BLOCK' || !['UNRESOLVED','INVALIDATED','EXPIRED'].includes(item.status) ||
+              !Number.isInteger(item.strength) || item.strength < 1 || item.strength > 100) continue;
+          const row = document.createElement('li');
+          row.textContent = `OFFLINE PIVOT ZONE · ${account} claim · ${item.asset_claim} · ${item.kind} · ${item.status} · heuristic strength ${item.strength} · unconfirmed · BLOCK`;
+          zoneList.append(row);
+        }
+        zoneStatus.textContent = zoneList.children.length ? 'Historical pivot zones/proxies only; not signals.' : 'No zones for this account.';
+      } catch (_) {
+        if (!document.hidden && captured === version) clearZones('Zone history unavailable.');
+      } finally { clearTimeout(timer); if (captured === version) controller = null; }
+    }
+    zoneAccount.addEventListener('change', refreshZones);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { version++; if (controller) controller.abort(); clearZones('Zone history hidden in background.'); }
+      else refreshZones();
+    });
+    refreshZones(); setInterval(refreshZones, 15000);
+  }
   const patternStatus = document.getElementById('pattern-status');
   const patternList = document.getElementById('pattern-list');
   const patternAccount = document.getElementById('pattern-account');

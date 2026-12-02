@@ -361,7 +361,11 @@ class State:
                 'decision_history_status': 'DISABLED' if self.decisions.history is None else ('ERROR' if self.decisions.history_error else 'ENABLED'),
                 'generation': self.generation, 'observation_revision': self.observation_revision, 'observation_instance': self._instance,
                 'screen_diagnostic': ({**screen, 'classification':'CLIENT_CLAIM', 'decision':'WAIT', 'timeframe':'UNKNOWN',
-                                       'candle_closure':'UNKNOWN'} if screen else {'status':'UNAVAILABLE', 'decision':'WAIT'}),
+                                       'candle_closure':'UNKNOWN',
+                                       'candle_tracking':{'status':('UNANCHORED' if tracker_evidence is not None else
+                                                                   'UNKNOWN' if screen['geometry_status'] == 'PARTIAL' else 'INVALID'),
+                                                          'identity':'UNKNOWN', 'timeframe':'UNKNOWN', 'scale':'UNKNOWN',
+                                                          'closure':'UNKNOWN', 'decision':'WAIT'}} if screen else {'status':'UNAVAILABLE', 'decision':'WAIT'}),
                 'detection': {'asset': asset, 'market_type': kind,
                               'observed_at': dt.datetime.fromtimestamp(event['timestamp'], dt.timezone.utc).isoformat() if fresh and asset else None,
                               'status': 'UNVERIFIED' if asset else ('STALE' if event and not fresh else 'UNKNOWN')},
@@ -376,7 +380,7 @@ class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, address, token, state=None, outcome_history=None, early_history=None, mtf_history=None, pattern_history=None):
+    def __init__(self, address, token, state=None, outcome_history=None, early_history=None, mtf_history=None, pattern_history=None, zone_history=None):
         if address[0] != '127.0.0.1':
             raise ValueError('loopback only')
         super().__init__(address, Handler)
@@ -387,6 +391,7 @@ class LocalServer(ThreadingHTTPServer):
         self.early_history = early_history
         self.mtf_history = mtf_history
         self.pattern_history = pattern_history
+        self.zone_history = zone_history
         self.session_lock = threading.Lock()
         self.sessions = {}
         self.login_attempts = []
@@ -528,11 +533,13 @@ class Handler(BaseHTTPRequestHandler):
             self.static_file(name, 'text/html; charset=utf-8'); return
         if path in ('/dashboard.css', '/dashboard.js', '/history.js', '/candle-replay.js', '/risk-preview.js'):
             self.static_file(path[1:], 'text/css; charset=utf-8' if path.endswith('.css') else 'text/javascript; charset=utf-8'); return
-        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/wait-history', '/api/dashboard/outcomes', '/api/dashboard/early-history', '/api/dashboard/mtf-history', '/api/dashboard/pattern-history'):
+        if path in ('/api/dashboard/status', '/api/dashboard/history', '/api/dashboard/wait-history', '/api/dashboard/outcomes', '/api/dashboard/early-history', '/api/dashboard/mtf-history', '/api/dashboard/pattern-history', '/api/dashboard/zone-history'):
             if self.headers.get('Origin') is not None and not self.valid_origin():
                 self.reply(403, {'error': 'invalid origin'}); return
             if not self.server.session_valid(self.current_session()):
                 self.reply(401, {'error': 'session required'}); return
+            if path.endswith('/zone-history'):
+                self.zone_history_response(); return
             if path.endswith('/pattern-history'):
                 self.pattern_history_response(); return
             if path.endswith('/mtf-history'):
@@ -547,6 +554,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.history_response(); return
             self.reply(200, {'status': self.server.state.status()}); return
         if not self.authorized(): return
+        if path == '/api/zone-history':
+            self.zone_history_response(); return
         if path == '/api/pattern-history':
             self.pattern_history_response(); return
         if path == '/api/mtf-history':
@@ -621,6 +630,20 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {'error':'early history unavailable'}); return
         self.reply(200, {'enabled':history is not None, 'hypotheses':rows})
 
+    def zone_history_response(self):
+        try:
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+            if set(query) != {'account_context'} or len(query['account_context']) != 1 or query['account_context'][0] not in ('DEMO', 'REAL'):
+                raise ValueError('explicit account required')
+        except ValueError:
+            self.reply(400, {'error':'invalid zone history filter'}); return
+        history = self.server.zone_history
+        try:
+            rows = history.recent(query['account_context'][0]) if history is not None else []
+        except (sqlite3.Error, OSError, ValueError, TypeError, UnicodeError):
+            self.reply(503, {'error':'zone history unavailable'}); return
+        self.reply(200, {'enabled':history is not None, 'zones':rows})
+
     def pattern_history_response(self):
         try:
             query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
@@ -683,6 +706,16 @@ class Handler(BaseHTTPRequestHandler):
         result['account_context'] = request['account_context']
         result['account_verification'] = 'USER_CLAIM_UNVERIFIED'
         if dual_market:
+            zone_history = self.server.zone_history
+            result['zone_history_status'] = 'DISABLED'
+            if zone_history is not None:
+                try:
+                    counts = zone_history.record_research(result, time.time())
+                    result['zone_history_status'] = ('RECORDED' if counts['inserted'] or counts['events_added'] else
+                                                     'ALREADY_RECORDED' if counts['existing'] else 'NO_ZONES')
+                    result['zone_history_counts'] = counts
+                except (sqlite3.Error, OSError, ValueError, TypeError):
+                    result['zone_history_status'] = 'ERROR'
             pattern_history = self.server.pattern_history
             result['pattern_history_status'] = 'DISABLED'
             if pattern_history is not None:
@@ -814,6 +847,7 @@ def main():
     parser.add_argument('--record-early-research', action='store_true', help='opt in to private offline hypotheses (includes claimed reference price; not live signals)')
     parser.add_argument('--record-mtf-research', action='store_true', help='opt in to private offline multi-timeframe snapshots (includes claimed OHLC; not signals)')
     parser.add_argument('--record-pattern-research', action='store_true', help='opt in to private offline pattern lifecycle history (includes claimed OHLC; not signals)')
+    parser.add_argument('--record-zone-research', action='store_true', help='opt in to private offline pivot-zone/proxy history (includes claimed OHLC; not signals)')
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error('port must be 1024..65535')
@@ -880,7 +914,17 @@ def main():
             pattern_history = PatternHistory(args.config_dir / 'pattern-research.sqlite3')
         except (ValueError, OSError, sqlite3.Error) as exc:
             raise SystemExit('Cannot initialize private pattern history; check permissions and database.') from exc
-    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history), outcome_history, early_history, mtf_history, pattern_history)
+    zone_history = None
+    if args.record_zone_research:
+        try:
+            if __package__:
+                from .zone_history import ZoneHistory
+            else:
+                from zone_history import ZoneHistory
+            zone_history = ZoneHistory(args.config_dir / 'zone-research.sqlite3')
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise SystemExit('Cannot initialize private zone history; check permissions and database.') from exc
+    server = LocalServer(('127.0.0.1', args.port), token, State(history, decision_history), outcome_history, early_history, mtf_history, pattern_history, zone_history)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(str(args.config_dir / 'cert.pem'), str(args.config_dir / 'key.pem'))

@@ -43,6 +43,22 @@ class BridgeResponsePolicyTest {
         assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 129, "OCR_ESTIMATE"))
         assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 4, "VERIFIED"))
     }
+    @Test fun candleTrackingSyncNeverPromotesIdentityOrClosure() {
+        fun sync(status: String?, identity: String? = "UNKNOWN", timeframe: String? = "UNKNOWN", scale: String? = "UNKNOWN",
+                 closure: String? = "UNKNOWN", decision: String? = "WAIT", geometry: String = "PARTIAL", estimate: Boolean = true) =
+            BridgeResponsePolicy.screenCandleTracking(status, identity, timeframe, scale, closure, decision, geometry, estimate)
+        assertEquals("UNANCHORED", sync("UNANCHORED"))
+        assertEquals("UNKNOWN", sync("UNANCHORED", estimate = false))
+        assertEquals("UNKNOWN", sync("UNANCHORED", closure = "CLOSED"))
+        assertEquals("UNKNOWN", sync("UNANCHORED", identity = "VERIFIED"))
+        assertEquals("UNKNOWN", sync("UNANCHORED", scale = "VERIFIED"))
+        assertEquals("UNKNOWN", sync("UNANCHORED", timeframe = "60"))
+        assertEquals("UNKNOWN", sync("UNANCHORED", decision = "CALL"))
+        assertEquals("UNKNOWN", sync(null))
+        assertEquals("UNKNOWN", sync("INVALID"))
+        assertEquals("INVALID", sync("INVALID", geometry = "BLANK_FRAME", estimate = false))
+        assertEquals("UNKNOWN", sync("VERIFIED"))
+    }
     @Test fun timeframeClaimsAreBoundedAndRequirePartialFrame() {
         assertTrue(BridgeResponsePolicy.screenTimeframeAllowed(null, "INVALID"))
         assertTrue(BridgeResponsePolicy.screenTimeframeAllowed(300, "PARTIAL"))

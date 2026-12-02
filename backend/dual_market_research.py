@@ -254,6 +254,11 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, ac
             else:
                 from pattern_research_lifecycle import pattern_lifecycles
             report['pattern_lifecycles'] = pattern_lifecycles(report['cycles'], account=account_context, asset=asset, period=period)
+            if __package__:
+                from .zone_research_lifecycle import zone_lifecycles
+            else:
+                from zone_research_lifecycle import zone_lifecycles
+            report['zone_lifecycles'] = zone_lifecycles(report['cycles'], account=account_context, asset=asset, period=period)
             if context_cycles is not None:
                 if __package__:
                     from .multi_timeframe_lifecycle import disagreement_lifecycles

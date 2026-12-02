@@ -32,6 +32,8 @@ class ScreenBridgeTests(unittest.TestCase):
         self.assertEqual(result['signal'], 'WAIT')
         self.assertEqual(result['screen_diagnostic']['classification'], 'CLIENT_CLAIM')
         self.assertEqual(result['screen_diagnostic']['candle_closure'], 'UNKNOWN')
+        self.assertEqual(result['screen_diagnostic']['candle_tracking'], {'status':'UNKNOWN', 'identity':'UNKNOWN',
+                         'timeframe':'UNKNOWN', 'scale':'UNKNOWN', 'closure':'UNKNOWN', 'decision':'WAIT'})
         gates = {g['id']:g for g in result['gate_evaluation']['gates']}
         self.assertEqual(len(gates), 28)
         self.assertEqual(gates['SCREEN_CURRENT']['status'], 'UNKNOWN')
@@ -62,6 +64,9 @@ class ScreenBridgeTests(unittest.TestCase):
         estimate = {'open':'1.125', 'high':'1.200', 'low':'1.000', 'close':'1.175'}
         result = self.s.screen_frame(frame(lease, 1, self.now, estimate=estimate), self.now)
         self.assertTrue(result['screen_diagnostic']['estimate_processed'])
+        self.assertEqual(result['screen_diagnostic']['candle_tracking'], {'status':'UNANCHORED', 'identity':'UNKNOWN',
+                         'timeframe':'UNKNOWN', 'scale':'UNKNOWN', 'closure':'UNKNOWN', 'decision':'WAIT'})
+        self.assertEqual(self.s.status(self.now)['screen_diagnostic']['candle_tracking']['status'], 'UNKNOWN')
         self.assertNotIn('estimate', result['screen_diagnostic'])
         self.assertNotIn('1.125', str(result))
         self.assertNotIn('1.125', str(self.s.screen_lease))
@@ -267,6 +272,8 @@ class ScreenBridgeTests(unittest.TestCase):
         blank = frame(lease, 2, self.now + 1, geometry_status='BLANK_FRAME', candidates=0, ocr_status='NOT_SAMPLED')
         result = self.s.screen_frame(blank, self.now + 1)
         self.assertEqual(result['screen_diagnostic']['geometry_status'], 'BLANK_FRAME')
+        self.assertEqual(result['screen_diagnostic']['candle_tracking']['status'], 'INVALID')
+        self.assertEqual(result['screen_diagnostic']['candle_tracking']['closure'], 'UNKNOWN')
         gates = {g['id']:g for g in result['gate_evaluation']['gates']}
         self.assertIsNone(gates['SCREEN_CURRENT']['provenance'])
         self.assertIsNone(gates['EXTRACTION_QUALITY']['provenance'])
