@@ -84,6 +84,28 @@ class DecisionLifecycleTests(unittest.TestCase):
         self.assertEqual(same['decision_id'], value['decision_id'])
         self.assertEqual(life.update(**args)['state'], 'INVALIDATED')
 
+    def test_retention_removes_complete_decisions_without_orphaning_transitions(self):
+        with patch('backend.detection_history.MAX_RECORDS', 4):
+            first = self.state.update(event(self.now), self.now)['decision_lifecycle']['decision_id']
+            second = self.state.update(event(self.now + 1), self.now + 1)['decision_lifecycle']['decision_id']
+            third = self.state.update(event(self.now + 2), self.now + 2)['decision_lifecycle']['decision_id']
+            rows = self.history.recent()
+        self.assertNotIn(first, [r['decision_id'] for r in rows])
+        self.assertEqual([r['state'] for r in rows if r['decision_id'] == second], ['INVALIDATED', 'WAIT'])
+        self.assertEqual([r['state'] for r in rows if r['decision_id'] == third], ['WAIT'])
+        self.assertLessEqual(len(rows), 4)
+
+    def test_age_retention_uses_latest_transition_for_the_whole_decision(self):
+        with patch('backend.detection_history.MAX_AGE', 10):
+            first = self.state.update(event(self.now), self.now)['decision_lifecycle']['decision_id']
+            self.state.update(event(self.now + 9), self.now + 9)
+            # The first WAIT is old at +11, but its invalidation is still recent.
+            self.state.update(event(self.now + 11), self.now + 11)
+            self.assertEqual([r['state'] for r in self.history.recent() if r['decision_id'] == first],
+                             ['INVALIDATED', 'WAIT'])
+            self.state.update(event(self.now + 20), self.now + 20)
+            self.assertNotIn(first, [r['decision_id'] for r in self.history.recent()])
+
     def test_database_permissions_transition_integrity_and_no_outcomes(self):
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.state.update(event(self.now), self.now)

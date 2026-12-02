@@ -150,8 +150,15 @@ class WaitDecisionHistory:
             db.execute('INSERT INTO wait_events(decision_id,at,state,reason,generation,revision,asset,market_type,expires_at) '
                        'VALUES (?,?,?,?,?,?,?,?,?)', tuple(event[k] for k in ('decision_id','at','state','reason','generation',
                                                                               'revision','asset','market_type','expires_at')))
-            db.execute('DELETE FROM wait_events WHERE at < ?', (now - MAX_AGE,))
-            db.execute('DELETE FROM wait_events WHERE id NOT IN (SELECT id FROM wait_events ORDER BY id DESC LIMIT ?)', (MAX_RECORDS,))
+            # Retain or remove an entire decision's transitions together. Removing
+            # individual rows could leave an orphan terminal event that looks like
+            # a complete audit trail but no longer has its originating WAIT.
+            db.execute('DELETE FROM wait_events WHERE decision_id IN '
+                       '(SELECT decision_id FROM wait_events GROUP BY decision_id HAVING MAX(at) < ?)',
+                       (now - MAX_AGE,))
+            while db.execute('SELECT COUNT(*) FROM wait_events').fetchone()[0] > MAX_RECORDS:
+                db.execute('DELETE FROM wait_events WHERE decision_id = '
+                           '(SELECT decision_id FROM wait_events GROUP BY decision_id ORDER BY MIN(id) LIMIT 1)')
 
     def recent(self, limit=30):
         if type(limit) is not int or not 1 <= limit <= 100:
