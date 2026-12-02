@@ -111,6 +111,21 @@ class ScreenBridgeTests(unittest.TestCase):
         self.s.update(event(self.now + 11, market='OTC'), self.now + 11)
         with self.assertRaises(ValueError): self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':6}, self.now + 11)
 
+    def test_stop_and_malformed_frame_revoke_rescan_ticket(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':1}, self.now)['rescan']
+        self.s.stop_screen({'lease':lease})
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':1}, self.now + 1)
+        lease = start(self.s, self.now + 1)
+        self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':2}, self.now + 1)['rescan']
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 3, self.now + 2, verified=True), self.now + 2)
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':3}, self.now + 2)
+        self.assertEqual(self.s.status(self.now + 2)['screen_diagnostic']['status'], 'UNAVAILABLE')
+
     def test_rescan_rejects_cross_lease_and_revision_change(self):
         lease = start(self.s, self.now)
         self.s.screen_frame(frame(lease, 1, self.now), self.now)
