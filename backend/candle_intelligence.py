@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation, localcontext
 import io
 import itertools
 import re
+import secrets
 import statistics
 
 if __package__:
@@ -58,6 +59,113 @@ def parse_row(row, period):
     if high < max(op, low, close) or low > min(op, high, close):
         raise ValueError('invalid OHLC relationships')
     return {'t': stamp, 'o': op, 'h': high, 'l': low, 'c': close}
+
+
+class ScreenCandleTracker:
+    """Bounded single-stream tracker for *claimed* screen-estimated candle snapshots.
+
+    Neither a client-supplied timestamp/scale ID nor repeated agreement verifies
+    a chart, market, broker candle or closure. No images or signal state retained.
+    A mismatch invalidates the active segment; recovery requires a later frame.
+    """
+    def __init__(self, asset, market_type, period, max_frame_age_seconds):
+        if (not isinstance(asset, str) or not PAIR.fullmatch(asset) or market_type not in ('NORMAL', 'OTC') or
+                type(period) is not int or not 1 <= period <= 86400 or type(max_frame_age_seconds) is not int or
+                not 1 <= max_frame_age_seconds <= 30):
+            raise ValueError('invalid tracker configuration')
+        self.asset, self.market_type, self.period = asset, market_type, period
+        self.max_frame_age = max_frame_age_seconds
+        self.last_frame_id, self.last_frame_time = 0, None
+        self.current = None
+        self.epoch = 0
+        self.stream_id = secrets.token_hex(16)
+
+    def _invalidate(self, reason):
+        self.current = None
+        self.epoch += 1
+        return {'status': 'INVALIDATED', 'reason': reason, 'classification': 'SCREEN_ESTIMATED', 'decision': 'WAIT'}
+
+    def observe(self, frame, now):
+        keys = {'frame_id', 'observed_at', 'candle_start', 'asset', 'market_type', 'scale_id',
+                'open', 'high', 'low', 'close', 'closure'}
+        try:
+            if not isinstance(frame, dict) or set(frame) != keys:
+                return self._invalidate('MALFORMED_FRAME')
+            frame_id = frame['frame_id']
+            if type(frame_id) is not int or not 1 <= frame_id <= 2**53:
+                return self._invalidate('INVALID_FRAME_ID')
+            if frame_id <= self.last_frame_id:
+                return self._invalidate('DUPLICATE_OR_OUT_OF_ORDER_FRAME')
+            # Consume the frame ID even when its time or contents are rejected.
+            self.last_frame_id = frame_id
+            seen, current_time = timestamp(frame['observed_at']), timestamp(now)
+            if self.last_frame_time is not None and seen <= self.last_frame_time:
+                return self._invalidate('DUPLICATE_OR_OUT_OF_ORDER_FRAME')
+            if not 0 <= (current_time - seen).total_seconds() <= self.max_frame_age:
+                return self._invalidate('FRAME_STALE_OR_FUTURE')
+            self.last_frame_time = seen
+            if frame['asset'] != self.asset or frame['market_type'] != self.market_type:
+                return self._invalidate('MARKET_CHANGED')
+            scale = frame['scale_id']
+            if not isinstance(scale, str) or re.fullmatch(r'[A-Za-z0-9_.:-]{1,80}', scale) is None:
+                return self._invalidate('SCALE_UNKNOWN')
+            if frame['closure'] not in ('FORMING', 'CLOSED_CLAIM', 'UNKNOWN'):
+                return self._invalidate('INVALID_CLOSURE_STATE')
+            bar = parse_row({'datetime': frame['candle_start'], **{k: frame[k] for k in ('open', 'high', 'low', 'close')}}, self.period)
+            end = bar['t'] + dt.timedelta(seconds=self.period)
+            if seen < bar['t'] or (frame['closure'] == 'FORMING' and seen >= end) or (frame['closure'] == 'CLOSED_CLAIM' and seen < end):
+                return self._invalidate('CANDLE_TIME_OR_CLOSURE_CONFLICT')
+            previous = self.current
+            if previous is not None:
+                if scale != previous['scale']:
+                    return self._invalidate('SCALE_CHANGED_RECALIBRATION_REQUIRED')
+                old = previous['bar']
+                delta = (bar['t'] - old['t']).total_seconds()
+                if delta < 0:
+                    return self._invalidate('OUT_OF_ORDER_CANDLE')
+                if delta > 0:
+                    if delta != self.period:
+                        return self._invalidate('MISSING_OR_OVERLAPPING_CANDLE')
+                    if previous['closure'] != 'CLOSED_CLAIM_STABLE':
+                        return self._invalidate('PREVIOUS_CLOSURE_UNCONFIRMED')
+                    previous = None
+                else:
+                    if bar['o'] != old['o'] or bar['h'] < old['h'] or bar['l'] > old['l']:
+                        return self._invalidate('INCONSISTENT_CANDLE_EVOLUTION')
+                    if previous['closure'] in ('CLOSED_CLAIM_ONCE', 'CLOSED_CLAIM_STABLE') and (frame['closure'] != 'CLOSED_CLAIM' or bar != old):
+                        return self._invalidate('CLOSED_CANDLE_CHANGED')
+            if frame['closure'] == 'FORMING':
+                closure = 'FORMING'
+            elif frame['closure'] == 'UNKNOWN':
+                closure = 'UNKNOWN'
+            elif previous is not None and previous['closure'] in ('CLOSED_CLAIM_ONCE', 'CLOSED_CLAIM_STABLE'):
+                closure = 'CLOSED_CLAIM_STABLE'
+            else:
+                closure = 'CLOSED_CLAIM_ONCE'
+            identity = f'{self.stream_id}:{self.epoch}:{self.asset}:{self.market_type}:{self.period}:{bar["t"].isoformat()}'
+            self.current = {'bar': bar, 'scale': scale, 'closure': closure, 'frame_id': frame_id,
+                            'observed_at': seen, 'identity': identity}
+            return {'status': 'TRACKING', 'decision': 'WAIT', 'classification': 'SCREEN_ESTIMATED',
+                    'identity': identity, 'identity_status': 'UNVERIFIED_CLAIM', 'frame_id': frame_id,
+                    'observed_at': seen.isoformat(), 'start_claim': bar['t'].isoformat(), 'period_seconds': self.period,
+                    'market_type_claim': self.market_type, 'scale_id_claim': scale, 'closure': closure,
+                    'ohlc': {name: str(bar[key]) for name, key in (('open','o'), ('high','h'), ('low','l'), ('close','c'))}}
+        except (ValueError, TypeError, OverflowError, KeyError):
+            return self._invalidate('MALFORMED_OR_INVALID_CANDLE')
+
+    def candle_gate_evidence(self):
+        """Return only UNVERIFIED gate evidence; a stable claim is not verified closure."""
+        if self.current is None:
+            return None
+        if __package__:
+            from .gate_evaluation import Evidence
+        else:
+            from gate_evaluation import Evidence
+        c = self.current
+        values = {name: str(c['bar'][key]) for name, key in (('open','o'), ('high','h'), ('low','l'), ('close','c'))}
+        values['closure'] = 'UNKNOWN'
+        return Evidence(values, c['observed_at'].timestamp(), 'UNVERIFIED', 'SCREEN_ESTIMATED',
+                        c['frame_id'], c['identity'])
 
 
 def ratio(a, b):
