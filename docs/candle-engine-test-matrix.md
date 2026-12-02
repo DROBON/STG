@@ -1,5 +1,16 @@
 # Candle engine test matrix
 
+## Remaining-blockers sprint traceability — OPEN
+
+| Requirement | Implementation and verification | Remaining |
+|---|---|---|
+| Axis candidate extraction/consistency | Separate consented in-crop OCR, bounded line count, confidence/clip/number/ordering/precision and same-frame geometry checks; conservative sample comparison/reset in `AxisScaleEvidence.kt`; synthetic `AxisScaleEvidenceTest.kt` exercises ambiguous, changed, resized, missing, stale, gap and replay cases | Android CI passed synthetic tests; device behavior is not verified. No correctness guarantee for labels, scroll/zoom or all missed changes. Axis-based price mapping BLOCK; manual estimate remains a separate unverified one-frame option. |
+| Identity / candle stage boundary | `screen_research_eligibility.py` returns visual claim, parsed candidate and separate BLOCK stages for validation, independent support, closure and research; `test_live_geometry_integration.py` rejects client-forged trust, account, closure, timestamp and scale. Dashboard checks stage labels and rejects forged PASS. | No authorized independent identity/time/closed-candle issuer or verified market history. Synthetic transport cannot prove real source. |
+| K3 / gate safety | `test_gate_evaluation.py` checks stale, missing, changed scope/frame/candle/scale/recheck and mismatched candle envelope; existing HTTPS and race tests cover one-use diagnostic ticket and WAIT | This is not candidate-bound genuine K3; no trusted live policy/source or directional authorization exists. |
+| Device/source verification | [Protocol](batch-a-verification-protocol.md) covers permission, scope changes, candle boundary/reference, scale, interruptions, recheck and forward observation. | NOT PERFORMED: physical device, broker/account/source identity, forward performance and independent security review. |
+
+Local regression: 293 Python tests, all four frontend suites, Python compilation, JS/shell syntax and diff checks passed. No local JDK, Kotlin compiler, SDK or adb. [Phone CI](https://github.com/DROBON/STG/actions/runs/46926036552) passed at `c693c2163215c3050f67a1ae10d6ecdca30226e7`; subsequent source change was Android-only. [Android CI](https://github.com/DROBON/STG/actions/runs/46926724038) passed at `b634a2c359a9f3fe2ddfe2df0a12161828976ec6`, including debug assembly, 69 Kotlin tests, lint and runner-side artifact verification. None of these is device validation.
+
 ## Consolidated continuation — OPEN
 
 | Requirement | Evidence | Remaining |
