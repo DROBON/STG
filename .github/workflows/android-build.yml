@@ -73,8 +73,8 @@ jobs:
               for name in totals:
                   totals[name] += int(suite.get(name, '0'))
           print('::notice::Android unit tests: ' + ', '.join(f'{k}={v}' for k,v in totals.items()))
-          if totals['tests'] == 0 or totals['failures'] or totals['errors']:
-              raise SystemExit('Android unit tests did not pass')
+          if totals['tests'] == 0 or totals['failures'] or totals['errors'] or totals['skipped']:
+              raise SystemExit('Android unit tests missing, failing, or skipped')
           PY
       - name: Inspect APK and record metadata
         shell: bash
