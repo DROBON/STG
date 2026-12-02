@@ -33,6 +33,23 @@ class EarlyResearchTests(unittest.TestCase):
         self.assertEqual(b['account_context_claim'], 'DEMO')
         self.assertEqual(len(later['records']), 1)  # Persistent same condition does not duplicate records.
 
+    def test_bearish_and_opposed_momentum_do_not_create_live_signal(self):
+        base = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+        rows = ['datetime,open,high,low,close']
+        for i in range(60):
+            p = 100 - i * .1
+            rows.append(f'{(base + dt.timedelta(minutes=i)).isoformat()},{p:.2f},{p+.2:.2f},{p-.2:.2f},{p-.1:.2f}')
+        report = analyze_research_csv('\n'.join(rows), 'EUR/USD', 'NORMAL', 60, '2026-01-02T00:00:00Z', account_context='DEMO')
+        record = report['early_research']['records'][0]
+        self.assertEqual((record['category'], record['direction_hypothesis']), ('Early Bearish', 'DOWN'))
+        self.assertEqual((record['decision'], record['outcome']['classification']), ('BLOCK', 'HYPOTHETICAL_ONLY'))
+        cycles = report['cycles']
+        for c in cycles:
+            if c.get('cycle') == 'ANALYZED' and c['market_research']['technical']['rsi_14'] is not None:
+                c['market_research']['technical']['rsi_14'] = 70  # deliberately conflicts with EMA trend
+        self.assertEqual(historical_hypotheses(cycles, asset='EUR/USD', account_context='DEMO', period=60,
+                                               input_digest=report['input_utf8_sha256'])['records'], [])
+
     def test_gap_or_incomplete_future_never_invents_outcome(self):
         report = run(70, gap=52)
         self.assertEqual(report['early_research']['records'][0]['outcome']['result'], 'UNKNOWN')

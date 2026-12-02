@@ -65,6 +65,21 @@ class ResearchOutcomeHistoryTests(unittest.TestCase):
             db.execute("UPDATE research_outcomes SET account_context = 'REAL' WHERE account_context = 'DEMO'")
         with self.assertRaises(ValueError): self.history.recent(account_context='REAL')
 
+    def test_concurrent_account_writes_keep_duplicate_protection_separate(self):
+        report = run(dataset(50, kind='NORMAL'), 'NORMAL')
+        errors = []
+        def insert(account):
+            try: self.history.record_research({**report, 'account_context':account}, self.now)
+            except Exception as exc: errors.append(exc)
+        threads = [threading.Thread(target=insert, args=(account,)) for account in ('REAL','DEMO','REAL','DEMO')]
+        for thread in threads: thread.start()
+        for thread in threads: thread.join(5)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(self.history.recent(account_context='DEMO')), 2)
+        self.assertEqual(len(self.history.recent(account_context='REAL')), 2)
+        self.assertEqual(self.history.recent(account_context='UNKNOWN'), [])
+
     def test_original_v1_migration_preserves_unknown_records_and_checksum(self):
         self.history.record_research(self.report, self.now)
         with sqlite3.connect(self.path) as db:
