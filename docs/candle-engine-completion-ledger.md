@@ -15,11 +15,11 @@
 | CANDLE_EXTRACTION | PARTIAL | `ScreenCandleExtractor.kt`, `ScreenPriceEstimate.kt`, `ScreenCaptureService.kt`, `candle_intelligence.ScreenCandleTracker` | User-claimed scale one-frame Android estimate; backend tracker checks claimed timestamps, identity, multi-frame evolution, interval and scale changes; Android does not supply these claims to tracker; no verified OHLC/close or automatic recalibration | Kotlin and Python synthetic tests, tracker-to-gate UNKNOWN test; no chart/device proof |
 | FRAME_TRACE | PARTIAL | `ScreenCaptureService.kt` | Ephemeral frame ID/time/crop size; no OCR-to-bridge/candle causal pipeline, no persistent audit | [Android CI](https://github.com/DROBON/STG/actions/runs/46794967260); runtime lifecycle not tested |
 | RESCAN | PARTIAL | `DiagnosticRescan.kt`, `ScreenCaptureService.kt`, `VersionedState.kt` | Local diagnostic two-sample OCR/geometry recheck and revision-locked UI commit, always WAIT; no gate reevaluation, timeframe/scale/candle identity validation or pre-signal publication path | Synthetic Kotlin/race tests; device validation absent; see latest checkpoint for CI |
-| HISTORY_OUTCOME | NOT_IMPLEMENTED | `detection_history.py` | Existing unverified detection history only; no verified signal outcome history | Existing bridge tests; no source/outcomes |
+| HISTORY_OUTCOME | PARTIAL | `detection_history.py`, `decision_lifecycle.py` | Optional private WAIT transition history and unverified detections; no signal/outcome history or verified source | Lifecycle/HTTPS tests; no broker outcomes |
 | SIGNAL | BLOCKED | `local_bridge.py`, `BubblePresentation.kt` | WAIT only; no CALL/PUT, final rescan, timing, lifecycle/outcomes | Regression tests; blocked on verified data and qualification |
 | REPLAY | PARTIAL | `candle_intelligence.py`, `dual_market_research.py`, `frontend/candle-replay.js` | Bounded offline research with experimental past-only fit and hypothetical candle outcomes; idealized next-open assumption, not validated broker performance | Synthetic unit/HTTPS/Node tests, future mutation/append, gaps and exclusions; no verified performance claim |
 | SECURITY | PARTIAL | `local_bridge.py`, Android capture service | Local HTTPS/session, opt-in screen capture, no image storage/upload; Android/window-switch races remain | Controlled HTTPS tests; no security audit or device verification |
-| BUILD | IMPLEMENTED_NOT_DEVICE_VERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `88125d8ab66a7feda68861a2b45d553c464ebf4e` | [Android CI](https://github.com/DROBON/STG/actions/runs/46810212330), 38 tests and lint; latest bridge CI and artifact in checkpoint; no device test |
+| BUILD | IMPLEMENTED_NOT_DEVICE_VERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `46b283546ebfe8f9c03f5d11c15f75dbaeed062d` | [Android CI](https://github.com/DROBON/STG/actions/runs/46812306068), 39 tests and lint; later change backend only; no device test |
 
 ## 2026-12-01 requested A–P coding closure inventory
 
@@ -38,8 +38,8 @@ Status is for each **whole requested module**, not a claim that all its subrequi
 | I OTC | PARTIAL | Isolated unverified research/statistics; independent calibration and live analysis missing. |
 | J Gates | PARTIAL | All 28 conditional rules have synthetic individual tests and bridge WAIT-only integration; authentic evidence producers, approved policies and live qualification are missing. |
 | K Rescan | PARTIAL | Two-observation local OCR/geometry diagnostic and revision-locked UI commit; no complete final atomic frame/OCR/candle/gate rescan. |
-| L Signal | PARTIAL | WAIT/BLOCK guards exist; directional signal lifecycle, expiry/invalidation and evidence references absent. |
-| M History | PARTIAL | Optional private unverified detection history and research replay; signal and verified outcome history absent. |
+| L Signal | PARTIAL | WAIT decisions have IDs, expiry/invalidation and optional transition history; timeframe, directional eligibility and complete evidence references absent. |
+| M History | PARTIAL | Optional private unverified detections and WAIT transition history; signal and provenance-separated outcome history absent. |
 | N Backtest | PARTIAL | Experimental candle-only expanding-prefix fit and hypothetical out-of-sample counts, no authentic sample or broker validation; limited two-rule family, optimistic fills. |
 | O Integration | PARTIAL | Authenticated research replay to dashboard, live bridge WAIT only; Android OCR/candle through gate/rescan/results not connected. |
 | P Security | PARTIAL | Opt-in capture, local HTTPS/auth, privacy and origin tests; on-device lifecycle/security verification and complete end-to-end hardening still needed. |
@@ -69,18 +69,18 @@ These IDs partition the A–P scope into **32 scoped requirements**. `COMPLETE_V
 | G1 | Zones, strength, break and retest | PARTIAL | Pivot clustering only; full lifecycle missing. |
 | H1 | Real live analysis pipeline | PARTIAL | Isolated unverified research only. |
 | I1 | OTC live analysis and separate calibration | PARTIAL | Isolated unverified research only, no calibrated model. |
-| J1 | All 28 live gate evaluators, evidence and tests | PARTIAL | `gate_evaluation.py` has 28 condition rules and individual synthetic tests, integrated into bridge status; trusted live evidence and approved policies absent, no signal authorization. |
+| J1 | All 28 live gate evaluators, evidence and tests | PARTIAL | `gate_evaluation.py` has 28 condition rules and individual synthetic tests; `evidence_provenance.py` issues only server-owned CLIENT_CLAIM metadata for two header claims. Other gate evidence, trusted sources and approved policies absent; no signal authorization. |
 | K1 | Consecutive OCR/geometry diagnostic recheck | IMPLEMENTED_NOT_FULLY_VERIFIED | `DiagnosticRescan.kt` synthetic fixtures; runtime and device not verified, always WAIT. |
 | K2 | Atomic revision-bound diagnostic UI commit | IMPLEMENTED_NOT_FULLY_VERIFIED | `VersionedState.ifCurrent`, `ScreenCaptureService.publishFrame`, concurrency tests; device not verified; not a signal publisher. |
 | K3 | Final pre-signal rescan and all gate reevaluation | NOT_IMPLEMENTED | No reliable candle identity/scale/timeframe/source or publication pipeline; local diagnostic is not a final rescan. |
 | L1 | Local bridge never emits CALL/PUT | COMPLETE_VERIFIED | `local_bridge.State`, HTTPS/WAIT regression tests; no claim about real broker connection. |
-| L2 | Directional signal lifecycle, expiry and invalidation | NOT_IMPLEMENTED | WAIT-only guard exists; no actual signal publisher. |
-| M1 | Private unverified detection observations | PARTIAL | Opt-in SQLite detection history exists; not full signal history. |
+| L2 | Directional signal lifecycle, expiry and invalidation | PARTIAL | `decision_lifecycle.py` assigns WAIT IDs and handles revision/market/expiry/clock invalidation; optional transactional private WAIT history. No timeframe, eligibility, actionable signal or publisher. |
+| M1 | Private unverified detection observations | PARTIAL | Opt-in SQLite detection history and separate WAIT transition history; bounded retention removes whole decision groups from storage. Bounded recent reads can show only a slice. No full signal history. |
 | M2 | Signal history and verified/unverified outcomes | NOT_IMPLEMENTED | No signal/outcome source or history. |
 | N1 | Candle-only research walk-forward | IMPLEMENTED_NOT_FULLY_VERIFIED | Synthetic no-lookahead and HTTPS tests, hypothetical idealized fills only; no valid broker samples. |
 | O1 | Authenticated research endpoint leaves live state WAIT | COMPLETE_VERIFIED | HTTPS endpoint isolation and authorization regressions in `test_local_bridge.py`. |
 | O2 | Android-to-backend analysis/gates/rescan/history pipeline | NOT_IMPLEMENTED | Screen/OCR/candle observations are not forwarded to analysis or gates. |
-| P1 | Loopback HTTPS, auth, bounds and origin checks | IMPLEMENTED_NOT_FULLY_VERIFIED | Automated HTTPS/security regressions; no independent security audit. |
+| P1 | Loopback HTTPS, auth, bounds and origin checks | IMPLEMENTED_NOT_FULLY_VERIFIED | HTTPS/security regressions include strict event fields, duplicate JSON keys and forged evidence rejection; no independent security audit. |
 | P2 | OCR privacy, consent and resource cleanup | IMPLEMENTED_NOT_FULLY_VERIFIED | Explicit opt-in and bundled SDK; Google SDK may send metrics, needs runtime device/network check. |
 | P3 | Old backend observation rejected after accepted update | COMPLETE_VERIFIED | Generation, per-event revision and `StateTests` including concurrent same-market refresh; no atomic signal commit implied. |
 | P4 | Android cancellation, switch and publication race hardening | PARTIAL | Revision-locked diagnostic commit and lifecycle guards; end-to-end/device race testing missing. |
