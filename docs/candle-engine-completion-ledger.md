@@ -19,7 +19,7 @@
 | SIGNAL | BLOCKED | `local_bridge.py`, `BubblePresentation.kt` | WAIT only; no CALL/PUT, final rescan, timing, lifecycle/outcomes | Regression tests; blocked on verified data and qualification |
 | REPLAY | PARTIAL | `candle_intelligence.py`, `dual_market_research.py`, `frontend/candle-replay.js` | Bounded offline research with experimental past-only fit and hypothetical candle outcomes; idealized next-open assumption, not validated broker performance | Synthetic unit/HTTPS/Node tests, future mutation/append, gaps and exclusions; no verified performance claim |
 | SECURITY | PARTIAL | `local_bridge.py`, Android capture service | Local HTTPS/session, opt-in screen capture, no image storage/upload; Android/window-switch races remain | Controlled HTTPS tests; no security audit or device verification |
-| BUILD | IMPLEMENTED_NOT_DEVICE_VERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `a7a516f48f0f1934f3aab93a74d1b9b7e785474d` | [Android CI](https://github.com/DROBON/STG/actions/runs/46794967260), 27 tests and lint; [bridge CI](https://github.com/DROBON/STG/actions/runs/46794443332), 80 Python and three Node suites. Artifact in checkpoint; no device test |
+| BUILD | IMPLEMENTED_NOT_DEVICE_VERIFIED | Android workflow and checkpoint | Local sandbox lacks Java/SDK/adb; Android CI built and ran tests/lint for `d6bf5484297e22d684fbf04a659e827a8e28da7b` | [Android CI](https://github.com/DROBON/STG/actions/runs/46801241253), 30 tests and lint; [bridge CI](https://github.com/DROBON/STG/actions/runs/46801241156). Artifact in checkpoint; no device test |
 
 ## 2026-12-01 requested A–P coding closure inventory
 
