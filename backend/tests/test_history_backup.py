@@ -49,6 +49,18 @@ class HistoryBackupTests(unittest.TestCase):
             self.assertEqual(len(records), 1)
             self.assertEqual(records[0]['account_context_claim'], account)
 
+    def test_legacy_early_snapshot_remains_v1_and_can_migrate_after_restore(self):
+        from backend.tests.test_early_history import report
+        source, backup = self.root / 'early-v1', self.root / 'early-v1-copy'
+        EarlyResearchHistory(source).record_research(report(), time.time())
+        with sqlite3.connect(source) as db:
+            db.execute('DROP TABLE early_events'); db.execute('PRAGMA user_version=1')
+        snapshot('early', source, backup)
+        with sqlite3.connect(source) as db: self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 1)
+        with sqlite3.connect(backup) as db: self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 1)
+        migrated = EarlyResearchHistory(backup)
+        self.assertEqual(migrated.recent('DEMO')[0]['lifecycle']['status'], 'UNRESOLVED')
+
     def test_wrong_kind_corrupt_private_permissions_and_existing_destination(self):
         source, dest = self.root / 'source', self.root / 'destination'
         DetectionHistory(source)

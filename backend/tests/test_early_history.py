@@ -52,6 +52,55 @@ class EarlyHistoryTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db: db.execute("UPDATE early_hypotheses SET payload = '{}' ")
         with self.assertRaises(ValueError): self.history.recent('DEMO')
 
+    def test_lifecycle_is_transactional_immutable_and_survives_restart(self):
+        first = report(50); self.history.record_research(first, self.now)
+        self.assertEqual(self.history.recent('DEMO')[0]['lifecycle']['status'], 'UNRESOLVED')
+        later = report(60); self.history.record_research(later, self.now)
+        reopened = EarlyResearchHistory(self.path)
+        life = reopened.recent('DEMO')[0]['lifecycle']
+        self.assertEqual([e['state'] for e in life['events']], ['CREATED','EXPIRED'])
+        reopened.record_research(first, self.now)  # shorter reimport does not undo an event
+        self.assertEqual(reopened.recent('DEMO')[0]['lifecycle'], life)
+        changed = analyze_research_csv(dataset(60, reverse_at=50), 'EUR/USD', 'NORMAL', 60,
+                                       '2026-01-02T00:00:00Z', account_context='DEMO')
+        changed['account_context'] = 'DEMO'
+        with self.assertRaisesRegex(ValueError, 'conflicting early terminal'):
+            reopened.record_research(changed, self.now)
+        self.assertEqual(reopened.recent('DEMO')[0]['lifecycle'], life)
+        self.assertEqual(reopened.recent('REAL'), [])
+
+    def test_v1_migration_preserves_payload_without_inventing_events_and_rolls_back_corruption(self):
+        self.history.record_research(report(), self.now)
+        with sqlite3.connect(self.path) as db:
+            before = db.execute('SELECT id,account,recorded_at,payload,checksum FROM early_hypotheses').fetchall()
+            db.execute('DROP TABLE early_events'); db.execute('PRAGMA user_version=1')
+        restored = EarlyResearchHistory(self.path)
+        self.assertEqual(restored.recent('DEMO')[0]['lifecycle']['status'], 'UNRESOLVED')
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT id,account,recorded_at,payload,checksum FROM early_hypotheses').fetchall(), before)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 2)
+            db.execute('DROP TABLE early_events'); db.execute('PRAGMA user_version=1')
+            db.execute("UPDATE early_hypotheses SET payload='corrupt'")
+        with self.assertRaises(ValueError): EarlyResearchHistory(self.path)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE name='early_events'").fetchall(), [])
+
+    def test_forged_otc_migration_rejected_and_original_preserved(self):
+        import hashlib, json
+        self.history.record_research(report(), self.now)
+        with sqlite3.connect(self.path) as db:
+            payload = json.loads(db.execute('SELECT payload FROM early_hypotheses').fetchone()[0])
+            payload['market_type_claim'] = 'OTC'
+            encoded = json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False)
+            db.execute('UPDATE early_hypotheses SET payload=?, checksum=?', (encoded, hashlib.sha256(encoded.encode('ascii')).hexdigest()))
+            db.execute('DROP TABLE early_events'); db.execute('PRAGMA user_version=1')
+        with self.assertRaises(ValueError): EarlyResearchHistory(self.path)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 1)
+            self.assertEqual(db.execute('SELECT payload FROM early_hypotheses').fetchone()[0], encoded)
+            self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE name='early_events'").fetchall(), [])
+
     def test_concurrent_duplicate_and_invalid_schema(self):
         data = report(); errors = []
         def write():

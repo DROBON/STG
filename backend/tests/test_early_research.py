@@ -25,7 +25,11 @@ class EarlyResearchTests(unittest.TestCase):
         early = run(50)['early_research']; later = run(70)['early_research']
         self.assertEqual(len(early['records']), 1)
         a, b = early['records'][0], later['records'][0]
-        self.assertEqual({k:v for k,v in a.items() if k != 'outcome'}, {k:v for k,v in b.items() if k != 'outcome'})
+        self.assertEqual({k:v for k,v in a.items() if k not in ('outcome','lifecycle')},
+                         {k:v for k,v in b.items() if k not in ('outcome','lifecycle')})
+        self.assertEqual(a['lifecycle']['events'][0], b['lifecycle']['events'][0])
+        self.assertEqual(a['lifecycle']['status'], 'UNRESOLVED')
+        self.assertEqual(b['lifecycle']['status'], 'EXPIRED')
         self.assertEqual(a['outcome']['result'], 'UNKNOWN')
         self.assertEqual(b['outcome']['result'], 'CORRECT')
         self.assertEqual(b['outcome']['classification'], 'HYPOTHETICAL_ONLY')
@@ -55,6 +59,22 @@ class EarlyResearchTests(unittest.TestCase):
         self.assertEqual(report['early_research']['records'][0]['outcome']['result'], 'UNKNOWN')
         self.assertEqual(report['early_research']['records'][0]['outcome']['reason'], 'MISSING_INVALID_OR_NONCONTIGUOUS_FUTURE_CANDLE')
         self.assertEqual(report['signal'], 'BLOCK')
+
+    def test_historical_lifecycle_invalidates_or_expires_only_on_contiguous_evidence(self):
+        original = run(50)['early_research']['records'][0]
+        inverted = run(51, reverse_at=50)['early_research']['records'][0]
+        expiry = run(60)['early_research']['records'][0]
+        gapped = run(60, gap=52)['early_research']['records'][0]
+        self.assertEqual(original['lifecycle']['status'], 'UNRESOLVED')
+        self.assertEqual(inverted['lifecycle']['status'], 'INVALIDATED')
+        self.assertEqual(inverted['lifecycle']['events'][1]['reason'], 'PRESSURE_CONDITIONS_CHANGED')
+        self.assertEqual(expiry['lifecycle']['status'], 'EXPIRED')
+        self.assertEqual(expiry['lifecycle']['events'][1]['event_at'], expiry['expiry'])
+        self.assertEqual(gapped['lifecycle']['status'], 'UNRESOLVED')
+        self.assertEqual(original['prediction_id'], inverted['prediction_id'])
+        self.assertEqual(original['lifecycle']['events'][0], inverted['lifecycle']['events'][0])
+        self.assertNotEqual(inverted['lifecycle']['events'][1]['evidence_sha256'], expiry['lifecycle']['events'][1]['evidence_sha256'])
+        self.assertEqual((expiry['decision'], expiry['probability']), ('BLOCK', None))
 
     def test_context_and_mapping_are_explicit(self):
         report = run(60); cycle = report['cycles']

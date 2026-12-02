@@ -68,6 +68,17 @@ class DualResearchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             analyze_research_csv(rows, 'EUR/USD', 'NORMAL', 120, '2026-01-02T00:00:00Z', account_context='DEMO')
 
+    def test_interleaved_legacy_otc_cannot_contaminate_personal_replay(self):
+        normal = dataset(40, kind='NORMAL')
+        before = analyze_research_csv(normal, 'EUR/USD', 'NORMAL', 60, '2026-01-02T00:00:00Z', account_context='REAL')
+        otc = run(dataset(40), 'OTC')
+        self.assertEqual(otc['signal'], 'BLOCK')
+        after = analyze_research_csv(normal, 'EUR/USD', 'NORMAL', 60, '2026-01-02T00:00:00Z', account_context='REAL')
+        self.assertEqual(before, after)
+        self.assertTrue(all(c.get('market_research', {}).get('status') != 'OTC_UNVERIFIED' for c in after['cycles']))
+        with self.assertRaises(ValueError):
+            analyze_research_csv(dataset(40), 'EUR/USD', 'NORMAL', 60, '2026-01-02T00:00:00Z', account_context='REAL')
+
     def test_real_technical_history_is_causal_and_never_uses_otc_engine(self):
         short = run(dataset(35, kind='NORMAL'), 'NORMAL')
         longer = run(dataset(40, kind='NORMAL'), 'NORMAL')

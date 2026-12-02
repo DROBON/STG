@@ -8,6 +8,7 @@ into a new filename; never overwrite or merge an existing database.
 import argparse
 from contextlib import closing
 import os
+import shutil
 from pathlib import Path
 import sqlite3
 import stat
@@ -20,7 +21,7 @@ else:
     from detection_history import DetectionHistory, WaitDecisionHistory, ResearchOutcomeHistory, EarlyResearchHistory
 
 KINDS = {'detections': (DetectionHistory, 1), 'wait': (WaitDecisionHistory, 1),
-         'research': (ResearchOutcomeHistory, 2), 'early': (EarlyResearchHistory, 1)}
+         'research': (ResearchOutcomeHistory, 2), 'early': (EarlyResearchHistory, 2)}
 MAX_BYTES = 64 * 1024 * 1024
 
 
@@ -71,11 +72,22 @@ def snapshot(kind, source, destination):
             db.execute('PRAGMA trusted_schema=OFF')
             if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
                 raise ValueError('SQLite integrity check failed')
-            if db.execute('PRAGMA user_version').fetchone()[0] != KINDS[kind][1]:
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version != KINDS[kind][1] and not (kind == 'early' and version == 1):
                 raise ValueError('unsupported schema version for this history kind')
-        # Existing history constructors verify the exact schema and uniqueness
-        # constraints. The temp copy is disposable if validation fails.
-        KINDS[kind][0](temp)
+        # Validation of a legacy early-history schema migrates a disposable copy,
+        # never the backup being published or the original source.
+        if kind == 'early' and version == 1:
+            check_fd, check_name = tempfile.mkstemp(prefix='.stg-history-check-', suffix='.tmp', dir=destination.parent)
+            os.close(check_fd)
+            check = Path(check_name)
+            try:
+                shutil.copyfile(temp, check)
+                EarlyResearchHistory(check)
+            finally:
+                check.unlink(missing_ok=True)
+        else:
+            KINDS[kind][0](temp)
         with temp.open('rb') as handle:
             os.fsync(handle.fileno())
         # Link atomically creates only a previously absent name. Unlike replace,

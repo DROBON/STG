@@ -129,8 +129,11 @@
               typeof item.prediction_at !== 'string' || item.prediction_at.length > 40 ||
               !/^[A-Z]{3}\/[A-Z]{3}$/.test(item.asset_claim) || !Number.isInteger(item.period_seconds) ||
               !Number.isInteger(item.horizon_seconds)) continue;
+          const life = item.lifecycle;
+          const historicalState = life && life.classification === 'HISTORICAL_UNVERIFIED_REPLAY' &&
+            ['UNRESOLVED','INVALIDATED','EXPIRED'].includes(life.status) ? life.status : 'UNKNOWN';
           const row = document.createElement('li');
-          row.textContent = `OFFLINE HYPOTHETICAL · ${account} (unverified) · ${item.asset_claim} · ${item.category} · ${item.prediction_at} · ${item.horizon_seconds}s · NOT a live signal or outcome`;
+          row.textContent = `OFFLINE HYPOTHETICAL · ${account} (unverified) · ${item.asset_claim} · ${item.category} · ${item.prediction_at} · ${item.horizon_seconds}s · historical lifecycle ${historicalState} · NOT a live signal or outcome`;
           earlyList.append(row);
         }
         earlyStatus.textContent = earlyList.children.length ? 'Historical research only; not a live warning.' : 'No offline hypotheses for this account.';

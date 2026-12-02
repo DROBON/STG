@@ -196,6 +196,12 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, ac
                                              model_version=VERSION, analysis_revision=cycle['row'])
             cycle['dual_critical_gates'] = inventory
             cycle['dual_blocking_gates'] = dual_blocking_gates(inventory)
+            if account_context is not None:
+                if __package__:
+                    from .early_research import historical_context_hypotheses
+                else:
+                    from early_research import historical_context_hypotheses
+                cycle['context_hypotheses'] = historical_context_hypotheses(cycle, prior[-1] if prior else None)
             prior.append(cycle)
         report.update({'engine_id': engine.engine_id, 'classification_status': 'REAL_MARKET_UNVERIFIED' if market_type == 'NORMAL' else 'OTC_UNVERIFIED',
                        'calibration_status': 'NOT_CALIBRATED', 'direction_candidate': None,

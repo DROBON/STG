@@ -58,6 +58,11 @@
         const gates = Array.isArray(cycle.dual_critical_gates) ? cycle.dual_critical_gates.map(g => `${String(g.id).slice(0, 40)}: ${String(g.status).slice(0, 15)}`).join(', ') : '';
         const context = cycle.context;
         const causal = cycle.causal_context;
+        const extra = cycle.context_hypotheses;
+        const extraHints = extra && extra.classification === 'HISTORICAL_UNVERIFIED_RESEARCH' && extra.decision === 'BLOCK' &&
+          extra.probability === null && Array.isArray(extra.hints) ? extra.hints.filter(h => h && h.confirmation === 'UNCONFIRMED' &&
+            h.decision === 'BLOCK' && h.probability === null && h.classification === 'HISTORICAL_UNVERIFIED_HYPOTHESIS')
+            .map(h => String(h.category).slice(0, 40)).join(', ') : '';
         const technical = cycle.market_research && cycle.market_research.technical;
         const fmt = value => typeof value === 'number' && Number.isFinite(value) ? value.toPrecision(6) : 'INSUFFICIENT';
         const events = causal && Array.isArray(causal.events) ? causal.events.map(e => String(e.kind).slice(0, 40)).join(', ') : '';
@@ -70,6 +75,7 @@
           (technical && technical.status === 'HISTORICAL_UNVERIFIED' && technical.signal === 'BLOCK' ?
             ` · EMA 9/20/50/200 ${fmt(technical.ema_9)}/${fmt(technical.ema_20)}/${fmt(technical.ema_50)}/${fmt(technical.ema_200)} · RSI ${fmt(technical.rsi_14)} · ATR ${fmt(technical.atr_14_wilder)} · ADX ${fmt(technical.adx_14_wilder)}` : '') +
           (names ? ` · unconfirmed: ${names}` : '') + (chartShapes ? ` · unconfirmed chart shapes: ${chartShapes}` : '') +
+          (extraHints ? ` · historical hypotheses: ${extraHints} (unconfirmed, no probability)` : '') +
           (gates ? ` · research gates: ${gates}` : '');
         list.append(line);
       }

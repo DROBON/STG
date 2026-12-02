@@ -19,6 +19,14 @@ const vm = require('node:vm');
   let next = {ok:true, json:async () => ({research:{signal:'BLOCK', source_status:'UNVERIFIED_IMPORT', market_type_claim:'NORMAL', asset_claim:'EUR/USD', timeframe_seconds:60, account_context:'DEMO', account_verification:'USER_CLAIM_UNVERIFIED', engine_id:'REAL_RESEARCH', counts:{ANALYZED:1,MISSED:0,INCOMPLETE:0,INVALID:0},
     cycles:[{timestamp:'2026-01-01T00:00:00Z',cycle:'ANALYZED',reason:'MARKET_NOT_VERIFIED', microstructure:{direction:'BULLISH', body:'0.1',upper_wick:'0.2',lower_wick:'0.3'}, patterns:[{name:'<img>'}], chart_pattern_shapes:[{name:'DOUBLE_TOP_SHAPE', classification:'UNVERIFIED_HISTORICAL_SHAPE', confirmation:'UNCONFIRMED', directional_signal:false}, {name:'FORGED_DIRECTION', classification:'UNVERIFIED_HISTORICAL_SHAPE', confirmation:'UNCONFIRMED', directional_signal:true}], causal_context:{status:'AVAILABLE_UNVERIFIED', range_regime:'MIXED', zones:[{}], events:[{kind:'<event>'}]}}]}})};
   const ctx = {document, AbortController, Number, JSON, setTimeout:() => 1, clearTimeout:() => {}, fetch:async () => next};
+  const initial = next.json;
+  next.json = async () => {
+    const result = await initial();
+    result.research.cycles[0].context_hypotheses = {classification:'HISTORICAL_UNVERIFIED_RESEARCH', decision:'BLOCK', probability:null,
+      hints:[{category:'MOMENTUM_SHIFT', confirmation:'UNCONFIRMED', decision:'BLOCK', probability:null, classification:'HISTORICAL_UNVERIFIED_HYPOTHESIS'},
+             {category:'FORGED_SIGNAL', confirmation:'UNCONFIRMED', decision:'CALL', probability:null, classification:'HISTORICAL_UNVERIFIED_HYPOTHESIS'}]};
+    return result;
+  };
   vm.runInNewContext(fs.readFileSync(__dirname + '/candle-replay.js','utf8'), ctx);
   const tick = () => new Promise(resolve => setImmediate(resolve));
   form.submit({preventDefault(){}}); await tick();
@@ -28,6 +36,8 @@ const vm = require('node:vm');
   assert.match(list.children[0].textContent, /zones 1/);
   assert.match(list.children[0].textContent, /unconfirmed chart shapes: DOUBLE_TOP_SHAPE/);
   assert.doesNotMatch(list.children[0].textContent, /FORGED_DIRECTION/);
+  assert.match(list.children[0].textContent, /historical hypotheses: MOMENTUM_SHIFT/);
+  assert.doesNotMatch(list.children[0].textContent, /FORGED_SIGNAL/);
   market.value = 'OTC'; market.change();
   assert.equal(list.children.length, 0);
   form.submit({preventDefault(){}}); await tick(); // Reject response from the NORMAL engine for an OTC selection.

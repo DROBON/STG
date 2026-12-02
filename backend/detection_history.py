@@ -314,22 +314,45 @@ class EarlyResearchHistory:
     def __init__(self, path):
         self.path = _private_file(path)
         self.lock = threading.Lock()
+        import hashlib
+        import json
         with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
             if version == 0:
                 if db.execute("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall():
                     raise ValueError('unrecognized early history database')
                 db.execute('CREATE TABLE early_hypotheses (id TEXT PRIMARY KEY NOT NULL, account TEXT NOT NULL, '
                            'recorded_at REAL NOT NULL, payload TEXT NOT NULL, checksum TEXT NOT NULL)')
-                db.execute('PRAGMA user_version = 1')
-            elif version != 1:
+            elif version not in (1, 2):
                 raise ValueError('unsupported early history version')
-            objects = db.execute("SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+            objects = set(db.execute("SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall())
+            expected_objects = {('table','early_hypotheses')} if version < 2 else {('table','early_hypotheses'), ('table','early_events')}
             cols = db.execute('PRAGMA table_info(early_hypotheses)').fetchall()
             expected = [('id','TEXT',1,1), ('account','TEXT',1,0), ('recorded_at','REAL',1,0),
                         ('payload','TEXT',1,0), ('checksum','TEXT',1,0)]
-            if objects != [('table','early_hypotheses')] or [(r[1],r[2],r[3],r[5]) for r in cols] != expected:
+            if objects != expected_objects or [(r[1],r[2],r[3],r[5]) for r in cols] != expected:
                 raise ValueError('unexpected early history schema')
+            if version < 2:
+                db.execute('CREATE TABLE early_events (prediction_id TEXT NOT NULL, state TEXT NOT NULL, event_at TEXT NOT NULL, '
+                           'reason TEXT NOT NULL, evidence_sha256 TEXT NOT NULL, PRIMARY KEY(prediction_id,state))')
+                # Migrate existing immutable v1 records, without guessing any
+                # later event or changing the recorded hypothesis payload.
+                for ident, account, payload, checksum in db.execute('SELECT id,account,payload,checksum FROM early_hypotheses').fetchall():
+                    try:
+                        record = json.loads(payload)
+                        if hashlib.sha256(payload.encode('ascii')).hexdigest() != checksum or self._validated(record, account) != payload or record['prediction_id'] != ident:
+                            raise ValueError('corrupt existing early record')
+                        db.execute('INSERT INTO early_events VALUES (?,?,?,?,?)', (ident,'CREATED',record['prediction_at'],
+                                   'HYPOTHESIS_RECORDED', record['evidence']['input_prefix_sha256']))
+                    except (ValueError, TypeError, UnicodeError, json.JSONDecodeError) as exc:
+                        raise ValueError('cannot migrate corrupt early record') from exc
+                db.execute('PRAGMA user_version = 2')
+            event_cols = db.execute('PRAGMA table_info(early_events)').fetchall()
+            event_expected = [('prediction_id','TEXT',1,1), ('state','TEXT',1,2), ('event_at','TEXT',1,0),
+                              ('reason','TEXT',1,0), ('evidence_sha256','TEXT',1,0)]
+            if [(r[1],r[2],r[3],r[5]) for r in event_cols] != event_expected:
+                raise ValueError('unexpected early event schema')
 
     @staticmethod
     def _validated(record, account):
@@ -344,7 +367,7 @@ class EarlyResearchHistory:
             from candle_intelligence import PERSONAL_FOREX_CANDIDATES, PERSONAL_PERIODS
             from early_research import MODEL, HORIZONS
         if not isinstance(record, dict): raise ValueError('invalid early record')
-        data = {k:v for k,v in record.items() if k != 'outcome'}
+        data = {k:v for k,v in record.items() if k not in ('outcome', 'lifecycle')}
         keys = {'prediction_id','account_context_claim','market_type_claim','asset_claim','period_seconds','prediction_at',
                 'expiry','horizon_seconds','category','direction_hypothesis','classification','state','decision',
                 'probability','calibration_status','model_version','evidence','invalidation'}
@@ -381,6 +404,43 @@ class EarlyResearchHistory:
             raise ValueError('invalid early identity')
         return json.dumps(data, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False)
 
+    @staticmethod
+    def _events(record):
+        import datetime as dt
+        lifecycle = record.get('lifecycle')
+        if (not isinstance(lifecycle, dict) or set(lifecycle) != {'classification','events','status'} or
+                lifecycle['classification'] != 'HISTORICAL_UNVERIFIED_REPLAY' or
+                not isinstance(lifecycle['events'], list) or not 1 <= len(lifecycle['events']) <= 2):
+            raise ValueError('invalid early lifecycle')
+        events = lifecycle['events']
+        for event in events:
+            if (not isinstance(event, dict) or set(event) != {'state','event_at','reason','evidence_sha256'} or
+                    not isinstance(event['evidence_sha256'], str) or re.fullmatch(r'[0-9a-f]{64}', event['evidence_sha256']) is None):
+                raise ValueError('invalid early lifecycle event')
+        first = events[0]
+        if (first['state'] != 'CREATED' or first['event_at'] != record['prediction_at'] or
+                first['reason'] != 'HYPOTHESIS_RECORDED' or first['evidence_sha256'] != record['evidence']['input_prefix_sha256']):
+            raise ValueError('invalid early creation')
+        expected_status = 'UNRESOLVED' if len(events) == 1 else events[-1]['state']
+        if lifecycle['status'] != expected_status:
+            raise ValueError('invalid early lifecycle status')
+        if len(events) == 2:
+            terminal = events[1]
+            try:
+                event_at = dt.datetime.fromisoformat(terminal['event_at'])
+                start = dt.datetime.fromisoformat(record['prediction_at']); expiry = dt.datetime.fromisoformat(record['expiry'])
+                if event_at.tzinfo is None or event_at.utcoffset() != dt.timedelta(0): raise ValueError('timezone required')
+                if terminal['state'] == 'EXPIRED':
+                    valid = terminal['reason'] == 'HORIZON_REACHED_IN_IMPORT' and event_at == expiry
+                elif terminal['state'] == 'INVALIDATED':
+                    valid = terminal['reason'] == 'PRESSURE_CONDITIONS_CHANGED' and start < event_at < expiry
+                else:
+                    valid = False
+                if not valid: raise ValueError('invalid terminal transition')
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise ValueError('invalid early terminal event') from exc
+        return [(record['prediction_id'], e['state'], e['event_at'], e['reason'], e['evidence_sha256']) for e in events]
+
     def record_research(self, report, now):
         import hashlib
         if (not isinstance(report, dict) or type(now) not in (int,float) or not math.isfinite(now) or now < 0 or
@@ -396,18 +456,31 @@ class EarlyResearchHistory:
             payload = self._validated(record, account)
             if (record['asset_claim'] != report.get('asset_claim') or record['period_seconds'] != report.get('timeframe_seconds')):
                 raise ValueError('early report context mismatch')
-            rows.append((record['prediction_id'], account, float(now), payload, hashlib.sha256(payload.encode('ascii')).hexdigest()))
+            row = (record['prediction_id'], account, float(now), payload, hashlib.sha256(payload.encode('ascii')).hexdigest())
+            rows.append((row, self._events(record)))
         inserted = 0
         with self.lock, closing(sqlite3.connect(self.path, timeout=2)) as db, db:
             db.execute('BEGIN IMMEDIATE')
-            for row in rows:
+            for row, events in rows:
                 previous = db.execute('SELECT account,payload,checksum FROM early_hypotheses WHERE id=?', (row[0],)).fetchone()
                 if previous is not None:
                     if previous != (row[1],row[3],row[4]): raise ValueError('conflicting immutable early hypothesis')
                 else:
                     db.execute('INSERT INTO early_hypotheses VALUES (?,?,?,?,?)', row); inserted += 1
+                existing = db.execute('SELECT prediction_id,state,event_at,reason,evidence_sha256 FROM early_events WHERE prediction_id=?', (row[0],)).fetchall()
+                # Never rewrite or merge contradictory terminal interpretations of
+                # the same prefix; a conflicting historical import is an error.
+                for event in events:
+                    same_state = [prior for prior in existing if prior[1] == event[1]]
+                    if same_state:
+                        if same_state[0] != event: raise ValueError('conflicting early lifecycle event')
+                    else:
+                        if event[1] != 'CREATED' and any(prior[1] != 'CREATED' for prior in existing):
+                            raise ValueError('conflicting early terminal event')
+                        db.execute('INSERT INTO early_events VALUES (?,?,?,?,?)', event)
             db.execute('DELETE FROM early_hypotheses WHERE recorded_at < ?', (now - MAX_AGE,))
             db.execute('DELETE FROM early_hypotheses WHERE id NOT IN (SELECT id FROM early_hypotheses ORDER BY recorded_at DESC, id DESC LIMIT ?)', (MAX_RECORDS,))
+            db.execute('DELETE FROM early_events WHERE prediction_id NOT IN (SELECT id FROM early_hypotheses)')
         return {'inserted':inserted, 'existing':len(rows)-inserted}
 
     def recent(self, account, limit=30):
@@ -419,6 +492,8 @@ class EarlyResearchHistory:
         with self.lock, closing(sqlite3.connect(self.path, timeout=2)) as db:
             rows = db.execute('SELECT id,payload,checksum FROM early_hypotheses WHERE account=? AND recorded_at>=? AND recorded_at<=? ORDER BY recorded_at DESC,id DESC LIMIT ?',
                               (account, now-MAX_AGE, now, limit)).fetchall()
+            event_rows = {ident: db.execute('SELECT state,event_at,reason,evidence_sha256 FROM early_events WHERE prediction_id=? ORDER BY CASE state WHEN \'CREATED\' THEN 0 ELSE 1 END', (ident,)).fetchall()
+                          for ident, _, _ in rows}
         result = []
         for ident, payload, checksum in rows:
             try:
@@ -427,6 +502,10 @@ class EarlyResearchHistory:
                 record = json.loads(payload)
                 if self._validated(record, account) != payload or record['prediction_id'] != ident:
                     raise ValueError('corrupt early history')
+                events = [dict(zip(('state','event_at','reason','evidence_sha256'), e)) for e in event_rows[ident]]
+                record['lifecycle'] = {'classification':'HISTORICAL_UNVERIFIED_REPLAY', 'events':events,
+                                       'status':events[-1]['state'] if len(events) > 1 else 'UNRESOLVED'}
+                self._events(record)
             except (TypeError, UnicodeError, json.JSONDecodeError) as exc:
                 raise ValueError('corrupt early history') from exc
             result.append(record)

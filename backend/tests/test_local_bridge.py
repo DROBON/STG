@@ -584,6 +584,7 @@ class TlsIntegrationTests(unittest.TestCase):
             self.server.early_history = EarlyResearchHistory(path)  # reopen after restart
             status, _, raw = self.raw_call('GET', '/api/dashboard/early-history?account_context=DEMO', headers={'Cookie':cookie})
             self.assertEqual(status, 200); self.assertEqual(len(json.loads(raw)['hypotheses']), 1)
+            self.assertEqual(json.loads(raw)['hypotheses'][0]['lifecycle']['status'], 'EXPIRED')
             self.assertEqual(self.call('GET', '/api/early-history?account_context=REAL')[1]['hypotheses'], [])
             payload['account_context'] = 'REAL'
             self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)[0], 200)

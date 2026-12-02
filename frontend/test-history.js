@@ -72,12 +72,14 @@ const vm = require('node:vm');
     'early-list':earlyList, 'early-account':earlyAccount})[id] || null, createElement:()=>({textContent:''}), addEventListener:()=>{}};
   const item = {account_context_claim:'DEMO', market_type_claim:'NORMAL', classification:'HYPOTHETICAL_UNVERIFIED_IMPORT',
     state:'EXPERIMENTAL_RESEARCH_ONLY', decision:'BLOCK', probability:null, category:'Early Bullish',
-    prediction_at:'2026-01-01T00:00:00Z', asset_claim:'EUR/USD', period_seconds:60, horizon_seconds:300};
+    prediction_at:'2026-01-01T00:00:00Z', asset_claim:'EUR/USD', period_seconds:60, horizon_seconds:300,
+    lifecycle:{classification:'HISTORICAL_UNVERIFIED_REPLAY', status:'EXPIRED'}};
   const ctx3 = {document:doc3, AbortController, Date, Number, setTimeout:()=>1, clearTimeout:()=>{}, setInterval:()=>{},
     fetch:async url => url.startsWith('/api/dashboard/early-history') ? {ok:true,json:async()=>({enabled:true,hypotheses:[item, {...item, market_type_claim:'OTC'}]})}
       : {ok:true,json:async()=>({enabled:false,observations:[]})}};
   vm.runInNewContext(fs.readFileSync(__dirname + '/history.js', 'utf8'), ctx3);
   await tick(); assert.equal(earlyList.children.length, 1); assert.match(earlyList.children[0].textContent, /NOT a live signal/);
+  assert.match(earlyList.children[0].textContent, /historical lifecycle EXPIRED/);
   earlyAccount.value='REAL'; earlyChange.change(); await tick(); assert.equal(earlyList.children.length, 0);
   console.log('History controlled tests passed: disabled, records, safe text, background, offline, outcome filters, offline hypothesis and forged classification.');
 })().catch(err => { console.error(err); process.exitCode = 1; });
