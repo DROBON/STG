@@ -126,6 +126,33 @@ class ScreenBridgeTests(unittest.TestCase):
         self.assertEqual(self.s.status(self.now + 2)['detection']['market_type'], 'OTC')
         self.assertEqual(self.s.status(self.now + 2)['signal'], 'WAIT')
 
+    def test_rescan_and_market_switch_race_never_mixes_context(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':1}, self.now)['rescan']
+        self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
+        barrier = threading.Barrier(3); results = []
+        def rescan():
+            barrier.wait()
+            try: results.append(self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':2}, self.now + 1))
+            except ValueError: results.append(None)
+        def switch():
+            barrier.wait(); self.s.update(event(self.now + 1, asset='GBP/USD', market='OTC'), self.now + 1)
+        threads = [threading.Thread(target=rescan), threading.Thread(target=switch)]
+        for thread in threads: thread.start()
+        barrier.wait()
+        for thread in threads: thread.join(2)
+        self.assertTrue(all(not t.is_alive() for t in threads)); self.assertEqual(len(results), 1)
+        if results[0] is not None:
+            status = results[0]['status']
+            self.assertEqual((status['detection']['asset'], status['detection']['market_type']), ('EUR/USD', 'NORMAL'))
+            self.assertEqual(status['screen_diagnostic']['frame_id'], 2)
+            self.assertEqual(status['signal'], 'WAIT')
+        current = self.s.status(self.now + 1)
+        self.assertEqual((current['detection']['asset'], current['detection']['market_type']), ('GBP/USD', 'OTC'))
+        self.assertEqual(current['screen_diagnostic']['status'], 'UNAVAILABLE')
+        self.assertEqual(current['signal'], 'WAIT')
+
     def test_competing_rescan_commits_have_one_winner(self):
         lease = start(self.s, self.now)
         self.s.screen_frame(frame(lease, 1, self.now), self.now)
