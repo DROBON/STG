@@ -17,6 +17,13 @@ class BridgeResponsePolicyTest {
             assertFalse(BridgeResponsePolicy.isWait(value, "WAIT"))
         }
     }
+    @Test fun onlyAllowlistedWaitReasonsAreRendered() {
+        assertEquals("No verified broker price or live feed", BridgeResponsePolicy.waitReason("NO VERIFIED BROKER PRICE OR LIVE FEED"))
+        assertEquals("OTC market unverified; signals disabled", BridgeResponsePolicy.waitReason("OTC SIGNALS DISABLED — MARKET UNVERIFIED"))
+        assertEquals("Market unknown or stale", BridgeResponsePolicy.waitReason("MARKET UNKNOWN OR STALE"))
+        assertEquals("Evidence unavailable or unverified", BridgeResponsePolicy.waitReason("CALL\nverified"))
+        assertEquals("Evidence unavailable or unverified", BridgeResponsePolicy.waitReason(null))
+    }
     @Test fun sourceDoesNotRenderControlCharacters() {
         assertEquals("ExternalFeed", BridgeResponsePolicy.safeSource("External\nFeed"))
         assertEquals(80, BridgeResponsePolicy.safeSource("a".repeat(120)).length)

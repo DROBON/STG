@@ -247,14 +247,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_bytes(status, json.dumps(data, ensure_ascii=True, separators=(',', ':')).encode(), 'application/json')
 
     def valid_host(self):
-        return self.headers.get('Host', '').lower() == f'127.0.0.1:{self.server.server_port}'
+        values = self.headers.get_all('Host', [])
+        return len(values) == 1 and values[0].lower() == f'127.0.0.1:{self.server.server_port}'
 
     def valid_origin(self):
-        return self.headers.get('Origin') == f'https://127.0.0.1:{self.server.server_port}'
+        values = self.headers.get_all('Origin', [])
+        return len(values) == 1 and values[0] == f'https://127.0.0.1:{self.server.server_port}'
 
     def current_session(self):
         try:
-            cookie = SimpleCookie(self.headers.get('Cookie', ''))
+            cookies = self.headers.get_all('Cookie', [])
+            if len(cookies) > 1:
+                return ''
+            cookie = SimpleCookie(cookies[0] if cookies else '')
             return cookie['stg_session'].value if 'stg_session' in cookie else ''
         except CookieError:
             return ''
@@ -273,11 +278,24 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Origin') is not None:
             self.reply(403, {'error': 'browser origin not allowed'})
             return False
-        token = self.headers.get('X-Local-Token', '')
-        if not hmac.compare_digest(token.encode('utf-8'), self.server.token):
+        tokens = self.headers.get_all('X-Local-Token', [])
+        if len(tokens) != 1 or not hmac.compare_digest(tokens[0].encode('utf-8'), self.server.token):
             self.reply(401, {'error': 'unauthorized'})
             return False
         return True
+
+    def bounded_body(self, maximum):
+        lengths = self.headers.get_all('Content-Length', [])
+        if (len(lengths) != 1 or not re.fullmatch(r'[0-9]{1,6}', lengths[0]) or
+                self.headers.get_all('Transfer-Encoding', [])):
+            raise ValueError('invalid body framing')
+        length = int(lengths[0])
+        if not 0 < length <= maximum:
+            raise ValueError('invalid body size')
+        data = self.rfile.read(length)
+        if len(data) != length:
+            raise ValueError('incomplete body')
+        return data
 
     def do_GET(self):
         if not self.valid_host():
@@ -355,10 +373,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_origin() or not self.server.session_valid(self.current_session()):
             self.reply(403, {'error': 'session and same origin required'}); return
         try:
-            length = int(self.headers.get('Content-Length', '-1'))
-            if not 0 < length <= 128000 or self.headers.get('Transfer-Encoding') or self.headers.get_content_type() != 'application/json':
+            if len(self.headers.get_all('Content-Type', [])) != 1 or self.headers.get_content_type() != 'application/json':
                 raise ValueError('invalid request')
-            request = json.loads(self.rfile.read(length).decode('utf-8'), object_pairs_hook=unique_json_object)
+            request = json.loads(self.bounded_body(128000).decode('utf-8'), object_pairs_hook=unique_json_object)
             if not isinstance(request, dict) or set(request) != {'csv', 'asset', 'market_type', 'period_seconds'}:
                 raise ValueError('invalid request fields')
             if dual_market:
@@ -381,8 +398,11 @@ class Handler(BaseHTTPRequestHandler):
             result['outcome_history_status'] = 'DISABLED'
             if history is not None:
                 try:
-                    history.record_research(result, time.time())
-                    result['outcome_history_status'] = 'RECORDED_HYPOTHETICAL_ONLY'
+                    counts = history.record_research(result, time.time())
+                    result['outcome_history_status'] = ('RECORDED_HYPOTHETICAL_ONLY' if counts['inserted'] else
+                                                        'ALREADY_RECORDED_HYPOTHETICAL_ONLY' if counts['existing'] else
+                                                        'NO_HYPOTHETICAL_FOLDS')
+                    result['outcome_history_counts'] = counts
                 except (sqlite3.Error, OSError, ValueError):
                     result['outcome_history_status'] = 'ERROR'
         self.reply(200, {'research': result})
@@ -406,10 +426,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self.server.allow_login_attempt():
                 self.reply(429, {'error': 'too many attempts'}); return
             try:
-                length = int(self.headers.get('Content-Length', '-1'))
-                if not 0 < length <= 512 or self.headers.get('Transfer-Encoding') or self.headers.get_content_type() != 'application/x-www-form-urlencoded':
+                if len(self.headers.get_all('Content-Type', [])) != 1 or self.headers.get_content_type() != 'application/x-www-form-urlencoded':
                     raise ValueError('invalid form')
-                fields = parse_qs(self.rfile.read(length).decode('utf-8'), strict_parsing=True, max_num_fields=1)
+                fields = parse_qs(self.bounded_body(512).decode('utf-8'), strict_parsing=True, max_num_fields=1)
                 values = fields.get('token', [])
                 if set(fields) != {'token'} or len(values) != 1:
                     raise ValueError('invalid form')
@@ -426,10 +445,7 @@ class Handler(BaseHTTPRequestHandler):
         if path != '/api/detection/event':
             self.reply(404, {'error': 'not found'}); return
         try:
-            length = int(self.headers.get('Content-Length', '-1'))
-            if not 0 < length <= MAX_BODY or self.headers.get('Transfer-Encoding'):
-                raise ValueError('invalid size')
-            event = json.loads(self.rfile.read(length).decode('utf-8'), object_pairs_hook=unique_json_object)
+            event = json.loads(self.bounded_body(MAX_BODY).decode('utf-8'), object_pairs_hook=unique_json_object)
             status = self.server.state.update(event)
         except (ValueError, UnicodeError, json.JSONDecodeError, RecursionError):
             self.reply(400, {'error': 'invalid observation'}); return

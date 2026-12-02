@@ -256,9 +256,10 @@ class ResearchOutcomeHistory:
             db.execute('BEGIN IMMEDIATE')
             db.executemany('INSERT OR IGNORE INTO research_outcomes(record_key,recorded_at,input_digest,asset,market_type,'
                            'period_seconds,fold_index,test_start,test_end,correct,incorrect,draw,record_digest) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', rows)
+            inserted = db.total_changes
             db.execute('DELETE FROM research_outcomes WHERE recorded_at < ?', (now - MAX_AGE,))
             db.execute('DELETE FROM research_outcomes WHERE id NOT IN (SELECT id FROM research_outcomes ORDER BY id DESC LIMIT ?)', (MAX_RECORDS,))
-        return len(rows)
+        return {'inserted': inserted, 'existing': len(rows) - inserted}
 
     def recent(self, limit=30, category=None):
         if type(limit) is not int or not 1 <= limit <= 100 or (category is not None and category not in self.CATEGORIES):

@@ -79,7 +79,9 @@ object BackendBridge {
                             else -> "FRESH (UNVERIFIED)"
                         }
                         // Compare-and-set closes the gap between a UI market change and submit().
-                        MarketState.updateIfCurrent(item.state, local.copy(backend = if (waitOnly) "WAIT" else "INVALID BACKEND RESPONSE",
+                        val backendStatus = if (waitOnly) "WAIT · ${BridgeResponsePolicy.waitReason(state?.optString("reason"))}"
+                            else "INVALID BACKEND RESPONSE"
+                        MarketState.updateIfCurrent(item.state, local.copy(backend = backendStatus,
                             dataSource = source, dataStatus = dataState))
                     }
                 }

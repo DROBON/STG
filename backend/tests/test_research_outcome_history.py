@@ -21,7 +21,8 @@ class ResearchOutcomeHistoryTests(unittest.TestCase):
         self.report = run(dataset(50), 'OTC')
 
     def test_only_hypothetical_stored_with_provenance_and_no_csv(self):
-        self.assertEqual(self.history.record_research(self.report, self.now), 2)
+        self.assertEqual(self.history.record_research(self.report, self.now), {'inserted': 2, 'existing': 0})
+        self.assertEqual(self.history.record_research(self.report, self.now), {'inserted': 0, 'existing': 2})
         rows = self.history.recent()
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(r['classification'] == 'HYPOTHETICAL_BACKTEST' and not r['broker_outcome'] and

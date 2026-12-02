@@ -63,7 +63,15 @@
       const foldCount = wf && wf.status === 'PARTITION_ONLY' && Array.isArray(wf.folds) ? Math.min(wf.folds.length, 200) : 0;
       const experiment = data.candle_walk_forward;
       const experimentFolds = experiment && experiment.status === 'EXPERIMENTAL_UNVERIFIED' && Array.isArray(experiment.folds) ? Math.min(experiment.folds.length, 200) : 0;
-      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. Not live, not trading advice.`;
+      const historyMessages = {
+        DISABLED: 'Research outcome history is off.',
+        RECORDED_HYPOTHETICAL_ONLY: 'Hypothetical research summary saved locally.',
+        ALREADY_RECORDED_HYPOTHETICAL_ONLY: 'Identical hypothetical research summary already recorded.',
+        NO_HYPOTHETICAL_FOLDS: 'No hypothetical folds available to record.',
+        ERROR: 'Research outcome history could not be saved.'
+      };
+      const historyMessage = historyMessages[data.outcome_history_status] || 'Research outcome history status unavailable.';
+      status.textContent = `UNVERIFIED HISTORICAL IMPORT · BLOCK · ${market} · ${data.engine_id} · NOT CALIBRATED · analyzed ${data.counts.ANALYZED}, missed ${data.counts.MISSED}, incomplete ${data.counts.INCOMPLETE}, invalid ${data.counts.INVALID}. Research partitions ${foldCount}; experimental candle-only walk-forward folds ${experimentFolds}. Hypothetical outcomes on unverified data, idealized next-open fill, no broker or profitability evidence. ${historyMessage} Not live, not trading advice.`;
     } catch (_) {
       if (!document.hidden && version === requestVersion) clear('Import failed or unavailable. Verify CSV, market claim, size, pair and timeframe.');
     } finally {

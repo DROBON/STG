@@ -251,6 +251,23 @@ class TlsIntegrationTests(unittest.TestCase):
             self.assertEqual(after['signal'], 'WAIT')
             self.assertEqual(after['observation_revision'], before['observation_revision'])
 
+    def test_ambiguous_request_headers_and_framing_rejected(self):
+        body = json.dumps(event()).encode()
+        host = f'127.0.0.1:{self.server.server_port}'
+        def raw(headers):
+            conn = http.client.HTTPSConnection('127.0.0.1', self.server.server_port, context=self.client_context, timeout=3)
+            conn.putrequest('POST', '/api/detection/event', skip_host=True, skip_accept_encoding=True)
+            for name, value in headers: conn.putheader(name, value)
+            conn.endheaders(body)
+            response = conn.getresponse(); code = response.status; response.read(); conn.close(); return code
+        base = [('Host',host), ('X-Local-Token',self.token), ('Content-Length',str(len(body)))]
+        self.assertEqual(raw(base + [('Host',host)]), 403)
+        self.assertEqual(raw(base + [('X-Local-Token',self.token)]), 401)
+        self.assertEqual(raw(base + [('Content-Length',str(len(body)))]), 400)
+        self.assertEqual(raw(base + [('Transfer-Encoding','identity')]), 400)
+        self.assertEqual(raw([('Host',host), ('X-Local-Token',self.token), ('Content-Length','+' + str(len(body)))]), 400)
+        self.assertEqual(raw(base + [('Origin',f'https://{host}')]), 403)
+
     def test_dashboard_login_session_and_logout(self):
         status, headers, body = self.raw_call('GET', '/')
         self.assertEqual(status, 200)
