@@ -329,6 +329,32 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(rescan_gate['provenance']['status'], 'CLIENT_CLAIM')
         self.assertEqual(self.call('POST', '/api/screen/rescan/finish', request)[0], 400)
 
+    def test_https_rescan_rejects_delayed_pre_ticket_frame(self):
+        code, response = self.call('POST', '/api/detection/event', event())
+        self.assertEqual(code, 200)
+        status = response['status']
+        code, lease_response = self.call('POST', '/api/screen/start',
+                                         {'instance':status['observation_instance'], 'revision':status['observation_revision']})
+        self.assertEqual(code, 200)
+        lease = lease_response['lease']
+        first = {'lease':lease, 'frame_id':1, 'observed_at_ms':int(time.time() * 1000),
+                 'geometry_status':'PARTIAL', 'candidates':1, 'ocr_status':'OCR_ESTIMATE'}
+        self.assertEqual(self.call('POST', '/api/screen/frame', first)[0], 200)
+        time.sleep(0.01)
+        delayed = {**first, 'frame_id':2, 'observed_at_ms':int(time.time() * 1000)}
+        time.sleep(0.01)
+        code, ticket = self.call('POST', '/api/screen/rescan/start', {'lease':lease, 'frame_id':1})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.call('POST', '/api/screen/frame', delayed)[0], 200)
+        request = {'lease':lease, 'rescan':ticket['rescan'], 'frame_id':2}
+        self.assertEqual(self.call('POST', '/api/screen/rescan/finish', request)[0], 400)
+        self.assertEqual(self.call('POST', '/api/screen/rescan/finish', request)[0], 400)
+        code, current = self.call('GET', '/api/status')
+        self.assertEqual(code, 200)
+        self.assertEqual(current['status']['signal'], 'WAIT')
+        gate = next(g for g in current['status']['gate_evaluation']['gates'] if g['id'] == 'FINAL_RESCAN')
+        self.assertIsNone(gate['provenance'])
+
     def test_screen_metadata_https_contract_is_wait_only_and_not_browser_writable(self):
         status, result = self.call('POST', '/api/detection/event', event())
         self.assertEqual(status, 200)
