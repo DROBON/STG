@@ -1,5 +1,13 @@
 # Candle engine test matrix
 
+## Latest geometry continuity coverage
+
+| Area | Evidence | Remaining |
+|---|---|---|
+| Android transient association | `ChartLayoutGuardTest`: unanchored segment, valid wick expansion and color flip, skip/replay/bad time/age, shape shrink/open change, scope switch, invalid geometry and reacquisition; [Android CI](https://github.com/DROBON/STG/actions/runs/46887522504) passed 64 Kotlin tests, debug build, lint and artifact verification | Synthetic only; strict checks may reject legitimate movement; matching cannot prove identity, scale, time, closure or freshness. Android capture scheduling and device behavior unverified. |
+| Cross-component live pipeline | Existing one-frame estimate/shape tests and 267 local Python tests plus four frontend suites pass | New multi-frame segment is local only, not bridged to tracker or indicators, pattern lifecycle, zones, MTF, account-partitioned persistence or dashboard research; no end-to-end multi-frame evidence. |
+| Safety | Existing OTC restrictions, 28 gates and WAIT/BLOCK remain; no changes to K3 authorization | No trusted source or genuine K3, account verification, physical-device, independent security or forward-performance evidence. Batch A OPEN. |
+
 ## Batch A live observation sprint traceability
 
 | Requirement | Current integration and evidence | Status / remaining gap |
