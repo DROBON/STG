@@ -156,6 +156,23 @@ class LiveGeometryIntegration(unittest.TestCase):
         with self.assertRaises(ValueError): self.send(5, timeframe_seconds=300, chart_session=session)
         self.assertIsNone(self.state.screen_lease)
 
+    def test_axis_estimate_claim_is_ephemeral_and_never_eligible(self):
+        estimate = {'open':'1.20','high':'1.30','low':'1.10','close':'1.25'}
+        result = self.send(2, estimate=estimate, estimate_source='OCR_AXIS_UNVERIFIED')
+        diagnostic = result['screen_diagnostic']
+        self.assertEqual(diagnostic['research_eligibility']['candidate_validation']['scale'], 'OCR_AXIS_CLIENT_CLAIM_UNVERIFIED')
+        self.assertEqual(diagnostic['single_frame_research']['input_context']['scale_source_claim'], 'OCR_AXIS_UNVERIFIED')
+        self.assertEqual(diagnostic['single_frame_research']['decision'], 'BLOCK')
+        for name in ('indicators','zones','pattern_lifecycle','multi_timeframe','history'):
+            self.assertEqual(diagnostic['research_eligibility'][name]['status'], 'BLOCK')
+        self.assertEqual(result['signal'], 'WAIT')
+        self.assertNotIn('1.25', str(self.state.screen_lease))
+        self.assertEqual(self.state.status(self.t+2)['screen_diagnostic']['single_frame_research']['status'], 'UNKNOWN')
+        for forged in ({'estimate_source':'VERIFIED'}, {'estimate_source':'OCR_AXIS_UNVERIFIED'}, {'estimate_source':None}):
+            state = State(); state.update(event(self.t), self.t); token = lease(state, self.t)
+            with self.assertRaises(ValueError): state.screen_frame(frame(token, 2, self.t+2, **forged), self.t+2)
+            self.assertEqual(state.status(self.t+2)['signal'], 'WAIT')
+
     def test_screen_stages_stay_blocked_and_client_cannot_forge_trust(self):
         result = self.send(2, estimate={'open':'1.10','high':'1.20','low':'1.00','close':'1.10'})
         stages = result['screen_diagnostic']['research_eligibility']['evidence_stages']

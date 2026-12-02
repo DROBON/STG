@@ -106,7 +106,7 @@ object BackendBridge {
     // Opt-in frame metadata and separately opted-in one-frame estimate. Never enqueue pixels or OCR text.
     private data class ScreenWork(val epoch: Long, val market: VersionedState.Capture<MarketState.Snapshot>,
         val frameId: Long, val observedAt: Long, val geometry: String, val candidates: Int, val ocr: String,
-        val estimate: Map<String, String>?, val timeframeSeconds: Int?, val chartSession: String?,
+        val estimate: Map<String, String>?, val estimateSource: String?, val timeframeSeconds: Int?, val chartSession: String?,
         val association: BridgeResponsePolicy.GeometryAssociation?, val result: (String) -> Unit)
     private data class ScreenLease(val config: BridgeConfig.Connection, val instance: String, val revision: Long, val id: String)
     private data class ScreenRescan(val lease: String, val id: String, val baseline: Long)
@@ -146,15 +146,17 @@ object BackendBridge {
 
     @Synchronized fun submitScreenDiagnostics(context: Context, market: VersionedState.Capture<MarketState.Snapshot>,
         frameId: Long, observedAt: Long, geometry: String, candidates: Int, ocr: String,
-        estimate: Map<String, String>?, timeframeSeconds: Int?, chartSession: String?,
+        estimate: Map<String, String>?, estimateSource: String?, timeframeSeconds: Int?, chartSession: String?,
         association: BridgeResponsePolicy.GeometryAssociation?, result: (String) -> Unit) {
         val snapshot = market.value
         if (!screenEnabled || !BridgeResponsePolicy.screenMetadataAllowed(snapshot.bridgeInstance, snapshot.bridgeRevision,
                 frameId, observedAt, geometry, candidates, ocr) || !BridgeResponsePolicy.screenEstimateAllowed(estimate, geometry) ||
+            (estimate == null && estimateSource != null) ||
+            (estimate != null && estimateSource !in setOf("USER_SCALE_UNVERIFIED", "OCR_AXIS_UNVERIFIED")) ||
             !BridgeResponsePolicy.screenTimeframeAllowed(timeframeSeconds, geometry) ||
             !BridgeResponsePolicy.screenChartSessionAllowed(chartSession, timeframeSeconds, geometry) ||
             !BridgeResponsePolicy.screenGeometryAllowed(association, frameId, geometry, candidates, ocr)) return
-        screenPending = ScreenWork(screenEpoch, market, frameId, observedAt, geometry, candidates, ocr, estimate?.toMap(), timeframeSeconds, chartSession, association, result)
+        screenPending = ScreenWork(screenEpoch, market, frameId, observedAt, geometry, candidates, ocr, estimate?.toMap(), estimateSource, timeframeSeconds, chartSession, association, result)
         if (!screenRunning) {
             screenRunning = true
             screenExecutor.execute { drainScreen(context.applicationContext) }
@@ -203,7 +205,7 @@ object BackendBridge {
                 val chosenLease = lease ?: error("Screen lease unavailable")
                 val body = JSONObject().put("lease", chosenLease.id).put("frame_id", work.frameId).put("observed_at_ms", work.observedAt)
                     .put("geometry_status", work.geometry).put("candidates", work.candidates).put("ocr_status", work.ocr)
-                if (work.estimate != null) body.put("estimate", JSONObject(work.estimate))
+                if (work.estimate != null) body.put("estimate", JSONObject(work.estimate)).put("estimate_source", work.estimateSource)
                 if (work.timeframeSeconds != null) body.put("timeframe_seconds", work.timeframeSeconds)
                 if (work.chartSession != null) body.put("chart_session", work.chartSession)
                 if (work.association != null) body.put("geometry_association", JSONObject()

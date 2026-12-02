@@ -22,7 +22,7 @@ import android.widget.TextView
 class MainActivity : Activity() {
     private data class CaptureConfig(val crop: FloatArray, val bull: Int, val bear: Int, val allowOtc: Boolean,
                                      val ocrCrop: FloatArray?, val headerCrop: FloatArray?, val timeframeCrop: FloatArray?, val axisCrop: FloatArray?,
-                                     val scale: Array<String>?, val sendDiagnostics: Boolean, val sendEstimate: Boolean,
+                                     val scale: Array<String>?, val axisEstimate: Boolean, val sendDiagnostics: Boolean, val sendEstimate: Boolean,
                                      val sendTimeframe: Boolean)
     private var pendingCapture: CaptureConfig? = null // Never persist or reuse the Android permission result.
     private var scanView: TextView? = null
@@ -56,6 +56,7 @@ class MainActivity : Activity() {
                 .putExtra("bull", config.bull).putExtra("bear", config.bear).putExtra("allow_otc", config.allowOtc)
                 .putExtra("ocr_crop", config.ocrCrop).putExtra("header_crop", config.headerCrop)
                 .putExtra("timeframe_crop", config.timeframeCrop).putExtra("axis_crop", config.axisCrop).putExtra("scale", config.scale)
+                .putExtra("axis_estimate", config.axisEstimate)
                 .putExtra("send_diagnostics", config.sendDiagnostics).putExtra("send_estimate", config.sendEstimate)
                 .putExtra("send_timeframe", config.sendTimeframe))
         } catch (_: RuntimeException) { ScreenObservationState.set(ScreenObservationState.Snapshot("INTERRUPTED", "Cannot start capture service; request permission again")) }
@@ -113,10 +114,14 @@ class MainActivity : Activity() {
         column.addView(numericOcr)
         val ocrArea = field("Numeric OCR crop within chart: left,top,right,bottom percent")
         val allowAxisOcr = CheckBox(this).apply {
-            text = "Also inspect a separately selected price-axis region within the chart crop for local multi-label consistency diagnostics. Avoid sensitive content. No labels or scale are sent or saved; mapping remains blocked and this does not verify price."
+            text = "Also inspect a separately selected price-axis region within the chart crop for local multi-label consistency diagnostics. Avoid sensitive content. No labels or scale are sent or saved; this does not verify price."
         }
         column.addView(allowAxisOcr)
         val axisArea = field("Axis OCR crop within chart: left,top,right,bottom percent")
+        val allowAxisEstimate = CheckBox(this).apply {
+            text = "Also calculate same-frame OCR-axis OHLC estimates locally when labels and geometry are consistent. Values can be wrong, scale is unverified, no candle time/closure or trading signal; sending requires the separate option below."
+        }
+        column.addView(allowAxisEstimate)
         val allowContextOcr = CheckBox(this).apply {
             text = "Also inspect separately selected market header and timeframe regions of the shared screen for this session. Avoid sensitive areas. Results stay on-device, unverified, and cannot enable signals."
         }
@@ -131,7 +136,7 @@ class MainActivity : Activity() {
         val allowEstimate = CheckBox(this).apply { text = "Enable a single unverified pixel price estimate for this session" }
         column.addView(allowEstimate)
         val sendEstimate = CheckBox(this).apply {
-            text = "Also send this one-frame unverified estimated OHLC to the pinned same-phone bridge for this session. The bridge may report unconfirmed single-frame shapes; no history or signal. No screenshot or OCR text is sent; this is not broker data."
+            text = "Also send the separately enabled unverified estimated OHLC (manual or sampled OCR-axis) to the pinned same-phone bridge for this session. The bridge may report unconfirmed single-frame shapes; no history or signal. No screenshot or OCR text is sent; this is not broker data."
         }
         column.addView(sendEstimate)
         val topY = field("Top anchor position % from crop top")
@@ -157,7 +162,8 @@ class MainActivity : Activity() {
                 require(!allowContextOcr.isChecked || allowOcr.isChecked)
                 require(!allowAxisOcr.isChecked || allowOcr.isChecked)
                 require(!allowOcr.isChecked || numericOcr.isChecked || allowContextOcr.isChecked || allowAxisOcr.isChecked)
-                require(!allowAxisOcr.isChecked || !allowEstimate.isChecked) // Do not mix diagnostic axis evidence with manual price estimates.
+                require(!allowAxisOcr.isChecked || !allowEstimate.isChecked) // Never mix axis and manual scales.
+                require(!allowAxisEstimate.isChecked || allowAxisOcr.isChecked)
                 val ocrCoords = if (allowOcr.isChecked && numericOcr.isChecked) region(ocrArea) else null
                 val headerCoords = if (allowContextOcr.isChecked) region(headerArea) else null
                 val timeframeCoords = if (allowContextOcr.isChecked) region(timeframeArea) else null
@@ -173,10 +179,10 @@ class MainActivity : Activity() {
                     val connection = BridgeConfig.connection(this) ?: error("Configure the local bridge first")
                     require(java.net.URI(connection.endpoint).host == "127.0.0.1" && LocalTls.valid(connection.endpoint, connection.certificatePin))
                 }
-                require(!sendEstimate.isChecked || (sendDiagnostics.isChecked && allowEstimate.isChecked && scale != null))
+                require(!sendEstimate.isChecked || (sendDiagnostics.isChecked && ((allowEstimate.isChecked && scale != null) || allowAxisEstimate.isChecked)))
                 require(!sendTimeframe.isChecked || (sendDiagnostics.isChecked && allowContextOcr.isChecked && allowOcr.isChecked))
                 pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, false,
-                    ocrCoords, headerCoords, timeframeCoords, axisCoords, scale, sendDiagnostics.isChecked, sendEstimate.isChecked, sendTimeframe.isChecked)
+                    ocrCoords, headerCoords, timeframeCoords, axisCoords, scale, allowAxisEstimate.isChecked, sendDiagnostics.isChecked, sendEstimate.isChecked, sendTimeframe.isChecked)
                 val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 @Suppress("DEPRECATION")
                 startActivityForResult(manager.createScreenCaptureIntent(), 42)

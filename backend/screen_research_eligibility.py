@@ -6,9 +6,13 @@ history, confirmed pattern, MTF alignment or trading signal.
 """
 
 
-def screen_research_eligibility(frame_id, association, has_estimate, candidate_series=None):
+def screen_research_eligibility(frame_id, association, has_estimate, candidate_series=None, *, estimate_source=None):
     if type(frame_id) is not int or frame_id < 1 or type(has_estimate) is not bool:
         raise ValueError('invalid observation context')
+    if estimate_source is None and has_estimate:
+        estimate_source = 'USER_SCALE_UNVERIFIED'  # Legacy transport.
+    if (has_estimate and estimate_source not in ('USER_SCALE_UNVERIFIED', 'OCR_AXIS_UNVERIFIED')) or (not has_estimate and estimate_source is not None):
+        raise ValueError('invalid unverified estimate source')
     associated = (isinstance(association, dict) and association.get('status') == 'UNANCHORED' and
                   association.get('frame_id') == frame_id and association.get('validation') == 'CLIENT_CLAIM')
     series_current = (associated and isinstance(candidate_series, dict) and
@@ -35,7 +39,7 @@ def screen_research_eligibility(frame_id, association, has_estimate, candidate_s
             'status':'BLOCK', 'reason':'INDEPENDENT_CANDLE_EVIDENCE_UNAVAILABLE',
             'source':'CLIENT_CLAIM', 'identity':'UNKNOWN', 'candle_time':'UNKNOWN',
             'timeframe':'UNKNOWN', 'geometry':'CLIENT_CLAIM' if series_current else 'UNKNOWN',
-            'scale':'USER_CLAIM_UNVERIFIED' if has_estimate else 'UNKNOWN',
+            'scale': ('OCR_AXIS_CLIENT_CLAIM_UNVERIFIED' if estimate_source == 'OCR_AXIS_UNVERIFIED' else 'USER_CLAIM_UNVERIFIED') if has_estimate else 'UNKNOWN',
             'ohlc':'SCHEMA_CHECKED_UNVERIFIED' if has_estimate else 'UNKNOWN',
             'frame_continuity': ('CONSECUTIVE_CLIENT_CLAIMS' if series_current and association.get('reason') == 'CONSECUTIVE_CLIENT_CLAIMS' else 'UNKNOWN'),
             'freshness':'DELIVERY_AGE_CHECKED_NOT_FEED_FRESHNESS', 'closure':'UNKNOWN',

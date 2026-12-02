@@ -46,6 +46,7 @@ class ScreenCaptureService : Service() {
     private var allowOtc = false
     private var sendDiagnostics = false
     private var sendEstimate = false
+    private var axisEstimate = false
     private var sendTimeframe = false
     private var lastDiagnosticSent = 0L // Main thread; metadata transport is separately opted in.
     private var lastDiagnosticStatus = ""
@@ -163,8 +164,9 @@ class ScreenCaptureService : Service() {
             allowOtc = intent.getBooleanExtra("allow_otc", false)
             sendDiagnostics = intent.getBooleanExtra("send_diagnostics", false)
             sendEstimate = intent.getBooleanExtra("send_estimate", false)
+            axisEstimate = intent.getBooleanExtra("axis_estimate", false)
             sendTimeframe = intent.getBooleanExtra("send_timeframe", false)
-            require(!sendEstimate || (sendDiagnostics && intent.getStringArrayExtra("scale") != null))
+            require(!sendEstimate || (sendDiagnostics && (intent.getStringArrayExtra("scale") != null || axisEstimate)))
             if (sendDiagnostics) {
                 val connection = BridgeConfig.connection(this) ?: error("Local bridge unavailable")
                 require(java.net.URI(connection.endpoint).host == "127.0.0.1" && LocalTls.valid(connection.endpoint, connection.certificatePin))
@@ -182,7 +184,9 @@ class ScreenCaptureService : Service() {
             headerCrop = readCrop("header_crop")
             timeframeCrop = readCrop("timeframe_crop")
             axisCrop = readCrop("axis_crop")
-            require(axisCrop == null || (estimateInputs == null && !sendEstimate))
+            require(axisCrop == null || estimateInputs == null)
+            require(!axisEstimate || axisCrop != null)
+            require(!sendEstimate || estimateInputs != null || axisEstimate)
             require((headerCrop == null) == (timeframeCrop == null))
             require(!sendTimeframe || (sendDiagnostics && headerCrop != null && timeframeCrop != null))
             val metrics = DisplayMetrics()
@@ -369,11 +373,23 @@ class ScreenCaptureService : Service() {
                             reading, currentFrameId, observedAt, System.currentTimeMillis(), w, h, bounds) else null
                         axisState = axisScale.observe(currentFrameId, now, candidate)
                     }
-                    // No OCR axis candidate ever supplies price mapping, verification or a backend claim.
                     if (axisSampled && axisState in setOf("UNKNOWN", "CHANGED_UNVERIFIED")) diagnosticRescan.reset()
                     val inputs = estimateInputs
                     var estimatePayload: Map<String, String>? = null
+                    var estimateSource: String? = null
                     var estimateNote = "Layout ${layout.state}: ${layout.reason}. "
+                    if (axisEstimate && axisSampled && !identityInvalid &&
+                        (headerCrop == null || identity.status == "CLAIM_UNVERIFIED")) {
+                        val axisResult = AxisPriceEstimate.estimate(axisReading, currentFrameId, observedAt,
+                            System.currentTimeMillis(), w, h, axisBounds, axisState, layout.state, result.shapes)
+                        val last = axisResult.candles.lastOrNull()
+                        if (last != null && sendEstimate) {
+                            estimatePayload = mapOf("open" to last.open, "high" to last.high, "low" to last.low, "close" to last.close)
+                            estimateSource = "OCR_AXIS_UNVERIFIED"
+                        }
+                        estimateNote = if (last == null) "Axis price mapping ${axisResult.status}: ${axisResult.reason}" else
+                            "OCR-axis SCREEN_ESTIMATED: ${axisResult.candles.size} candidates; last O=${last.open} H=${last.high} L=${last.low} C=${last.close}. Unverified linear scale; candle time/closure UNKNOWN."
+                    }
                     if (inputs != null && layout.state == "STABLE_UNVERIFIED" &&
                         (headerCrop == null || identity.status == "CLAIM_UNVERIFIED")) {
                         estimateInputs = null // One frame only; no reuse after chart scaling or switching.
@@ -385,7 +401,10 @@ class ScreenCaptureService : Service() {
                             val scale = ScreenPriceEstimate.Calibration(top, bottom, java.math.BigDecimal(inputs[1]), java.math.BigDecimal(inputs[3]))
                             val estimate = ScreenPriceEstimate.estimate(result.shapes, h, scale, currentFrameId)
                             val last = estimate.candles.lastOrNull()
-                            if (last != null && sendEstimate) estimatePayload = mapOf("open" to last.open, "high" to last.high, "low" to last.low, "close" to last.close)
+                            if (last != null && sendEstimate) {
+                                estimatePayload = mapOf("open" to last.open, "high" to last.high, "low" to last.low, "close" to last.close)
+                                estimateSource = "USER_SCALE_UNVERIFIED"
+                            }
                             estimateNote = if (last == null) "Scale ${estimate.status}: ${estimate.reason}" else
                                 "${estimate.status}: ${estimate.candles.size} candidates; last O=${last.open} H=${last.high} L=${last.low} C=${last.close}. User-claimed linear scale, not verified; candle time/closure UNKNOWN."
                         }
@@ -414,12 +433,12 @@ class ScreenCaptureService : Service() {
                     else if (axisUnsafe) ScreenObservationState.Snapshot("INVALID",
                         "Axis $axisState: ambiguous labels or changed mapping; local baseline discarded. Price mapping BLOCK; WAIT.", observedAt, 0, currentFrameId, metadataOcr)
                     else ScreenObservationState.Snapshot(result.status,
-                        "Frame $currentFrameId · consented screen capture, source unverified · chart crop screen bounds=($l,$t,$rgt,$bot), $w × $h; $geometry; sampled change=${health.state}. Geometry segment ${layout.segmentId ?: "UNKNOWN"}, ${layout.samples} samples, candidate ${layout.candidateState}; no candle identity or closure. $ocrText. $contextText. Axis $axisState; mapping BLOCK. Chart identity ${identity.status} (never verified). Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
+                        "Frame $currentFrameId · consented screen capture, source unverified · chart crop screen bounds=($l,$t,$rgt,$bot), $w × $h; $geometry; sampled change=${health.state}. Geometry segment ${layout.segmentId ?: "UNKNOWN"}, ${layout.samples} samples, candidate ${layout.candidateState}; no candle identity or closure. $ocrText. $contextText. Axis $axisState; no verified mapping. Chart identity ${identity.status} (never verified). Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
                     val claimedPeriod = if (snapshot.status == "PARTIAL") timeframeClaim else null
                     val sessionClaim = if (claimedPeriod != null) identity.sessionId else null
                     val association = if (snapshot.status == "PARTIAL" && layout.segmentId != null && layout.samples >= 2)
                         BridgeResponsePolicy.GeometryAssociation(currentFrameId, layout.segmentId, rev, now, layout.samples) else null
-                    main.post { publishFrame(market, rev, now, snapshot, estimatePayload, claimedPeriod, sessionClaim, association) }
+                    main.post { publishFrame(market, rev, now, snapshot, estimatePayload, estimateSource, claimedPeriod, sessionClaim, association) }
                 }
             } catch (_: Exception) { main.post { if (active && generation == rev) fail("INTERRUPTED", "Frame processing failed") } }
         }, workerHandler)
@@ -452,7 +471,7 @@ class ScreenCaptureService : Service() {
     /** Runs on main. The market revision check and in-memory UI state commit share one lock. */
     private fun publishFrame(market: VersionedState.Capture<MarketState.Snapshot>, rev: Int,
                              acquiredAt: Long, snapshot: ScreenObservationState.Snapshot,
-                             estimate: Map<String, String>? = null, timeframeSeconds: Int? = null, chartSession: String? = null,
+                             estimate: Map<String, String>? = null, estimateSource: String? = null, timeframeSeconds: Int? = null, chartSession: String? = null,
                              association: BridgeResponsePolicy.GeometryAssociation? = null) {
         val enabled = BridgeConfig.enabled(this)
         var published = false
@@ -476,7 +495,7 @@ class ScreenCaptureService : Service() {
             (association != null || estimate != null || timeframeSeconds != null || snapshot.status != lastDiagnosticStatus || acquiredAt - lastDiagnosticSent >= 4000L)) {
             lastDiagnosticSent = acquiredAt; lastDiagnosticStatus = snapshot.status
             BackendBridge.submitScreenDiagnostics(this, market, snapshot.frameId, snapshot.observedAt,
-                snapshot.status, snapshot.candidates, snapshot.ocrStatus, estimate, timeframeSeconds, chartSession, association) { message ->
+                snapshot.status, snapshot.candidates, snapshot.ocrStatus, estimate, estimateSource, timeframeSeconds, chartSession, association) { message ->
                 main.post {
                     if (active && !paused && generation == rev && ScreenObservationState.current.frameId == snapshot.frameId) {
                         MarketState.ifCurrent(market) { ScreenObservationState.set(snapshot.copy(detail = snapshot.detail + " " + message)) }

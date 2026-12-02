@@ -67,6 +67,11 @@ print(json.dumps(s.status(n+0.003)))`], {cwd:__dirname + '/..', encoding:'utf8'}
   assert.match(elements['screen-pipeline'].textContent, /candle time\/closure UNKNOWN.*feed freshness UNKNOWN/);
   assert.match(elements['screen-pipeline'].textContent, /indicators\/zones BLOCK: no validated closed series.*MTF BLOCK/);
   assert.match(elements['screen-pipeline'].textContent, /visual claim only; validated\/independent\/closed\/research-eligible candle BLOCK/);
+  assert.match(elements['gate-status'].textContent, /K3 BLOCKED: no trusted fresh source or verified closed candle/);
+  assert.equal(elements.signal.textContent, 'WAIT');
+  next = response({...live, k3:{status:'PASS', decision:'CALL', performed:true, reasons:[]}});
+  interval(); await tick();
+  assert.match(elements['gate-status'].textContent, /K3 UNKNOWN · WAIT/);
   assert.equal(elements.signal.textContent, 'WAIT');
   next = response({...live, screen_diagnostic:{...live.screen_diagnostic,
     research_eligibility:{...live.screen_diagnostic.research_eligibility,

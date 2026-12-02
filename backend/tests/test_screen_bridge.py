@@ -30,6 +30,8 @@ class ScreenBridgeTests(unittest.TestCase):
         lease = start(self.s, self.now)
         result = self.s.screen_frame(frame(lease, 1, self.now), self.now)
         self.assertEqual(result['signal'], 'WAIT')
+        self.assertEqual(result['k3'], {'status':'BLOCKED', 'decision':'WAIT', 'performed':False,
+            'reasons':['NO_TRUSTED_FRESH_SOURCE','NO_VERIFIED_CLOSED_CANDLE','NO_CANDIDATE_BOUND_FINAL_ACQUISITION']})
         self.assertEqual(result['screen_diagnostic']['classification'], 'CLIENT_CLAIM')
         self.assertEqual(result['screen_diagnostic']['candle_closure'], 'UNKNOWN')
         self.assertEqual(result['screen_diagnostic']['candle_tracking'], {'status':'UNKNOWN', 'identity':'UNKNOWN',
@@ -243,6 +245,7 @@ class ScreenBridgeTests(unittest.TestCase):
         self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
         result = self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':2}, self.now + 1)
         self.assertEqual((result['state'], result['classification']), ('WAIT', 'CLIENT_CLAIM'))
+        self.assertEqual((result['status']['k3']['status'], result['status']['k3']['performed']), ('BLOCKED', False))
         self.assertEqual((result['baseline_frame_id'], result['frame_id']), (1, 2))
         self.assertEqual(len(result['status']['gate_evaluation']['gates']), 28)
         self.assertTrue(all(g['status'] == 'UNKNOWN' for g in result['status']['gate_evaluation']['gates']))

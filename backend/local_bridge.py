@@ -194,6 +194,10 @@ class State:
                     raise ValueError('invalid screen estimate')
             except (ValueError, TypeError, KeyError, ArithmeticError):
                 invalid_estimate = True
+        has_estimate_source = isinstance(request, dict) and 'estimate_source' in request
+        estimate_source = request.get('estimate_source') if has_estimate_source else 'USER_SCALE_UNVERIFIED'
+        invalid_estimate_source = has_estimate_source and (
+            estimate is None or estimate_source not in ('USER_SCALE_UNVERIFIED', 'OCR_AXIS_UNVERIFIED'))
         has_timeframe = isinstance(request, dict) and 'timeframe_seconds' in request
         timeframe = request.get('timeframe_seconds') if has_timeframe else None
         invalid_timeframe = has_timeframe and (type(timeframe) is not int or timeframe not in (60, 180, 300, 900, 1800, 3600, 14400) or
@@ -209,8 +213,8 @@ class State:
             set(association) != {'frame_id', 'segment_id', 'capture_generation', 'elapsed_ms', 'samples'} or
             type(association.get('frame_id')) is not int or association.get('frame_id') != request.get('frame_id') or
             request.get('geometry_status') != 'PARTIAL' or request.get('ocr_status') in ('OCR_UNKNOWN', 'OCR_FAILED'))
-        if (not isinstance(request, dict) or not keys <= set(request) <= keys | {'estimate', 'timeframe_seconds', 'chart_session', 'geometry_association'} or
-                invalid_estimate or invalid_timeframe or invalid_session or invalid_association or
+        if (not isinstance(request, dict) or not keys <= set(request) <= keys | {'estimate', 'estimate_source', 'timeframe_seconds', 'chart_session', 'geometry_association'} or
+                invalid_estimate or invalid_estimate_source or invalid_timeframe or invalid_session or invalid_association or
                 not isinstance(request['lease'], str) or re.fullmatch(r'[0-9a-f]{32}', request['lease']) is None or
                 type(request['frame_id']) is not int or not 1 <= request['frame_id'] <= 2**53 or
                 type(request['observed_at_ms']) is not int or not 0 < request['observed_at_ms'] <= 2**53 or
@@ -287,7 +291,8 @@ class State:
                     lease['rescan'] = None
                 tracker.reset_geometry()  # Legacy, missing or unsafe frame cannot bridge a segment.
             candidates = tracker.candidate_series()
-            eligibility = screen_research_eligibility(request['frame_id'], geometry_tracking, estimate is not None, candidates)
+            eligibility = screen_research_eligibility(request['frame_id'], geometry_tracking, estimate is not None, candidates,
+                                                        estimate_source=estimate_source if estimate is not None else None)
             lease['frame'] = {'frame_id':request['frame_id'], 'observed_at':observed_at, 'acquired_at':now,
                               'expires_at':min(observed_at + 6, lease['expires_at']),
                               'geometry_status':request['geometry_status'], 'candidates':request['candidates'],
@@ -331,7 +336,7 @@ class State:
                                     'capture_generation':association['capture_generation'] if has_association else None,
                                     'asset_claim':lease['asset'], 'market_type_claim':lease['market_type'],
                                     'timeframe_seconds_claim':timeframe if has_timeframe else None,
-                                    'validation':'UNVERIFIED', 'candle_ref':None,
+                                    'validation':'UNVERIFIED', 'scale_source_claim':estimate_source, 'candle_ref':None,
                                     'visual_slot_ref':candidates['candidates'][-1]['ref'] if candidates['status'] == 'UNANCHORED' else None,
                                     'closure':'UNKNOWN'}}
             if geometry_tracking['status'] == 'UNANCHORED':
@@ -481,6 +486,10 @@ class State:
                                           asset=asset, market_type=kind, claimed_at=event['timestamp'] if event else now,
                                           provenance_status=gate_report['provenance_status'])
         return {'state': 'WAIT', 'signal': 'WAIT', 'reason': reason, 'account_context':'UNKNOWN',
+                # This is an explicit blocker, not a K3 evaluator or a reusable pass.
+                'k3': {'status':'BLOCKED', 'decision':'WAIT', 'performed':False,
+                       'reasons':['NO_TRUSTED_FRESH_SOURCE', 'NO_VERIFIED_CLOSED_CANDLE',
+                                  'NO_CANDIDATE_BOUND_FINAL_ACQUISITION']},
                 'account_verification':'UNAVAILABLE', 'gate_evaluation': gate_report,
                 'decision_lifecycle': lifecycle,
                 'decision_history_status': 'DISABLED' if self.decisions.history is None else ('ERROR' if self.decisions.history_error else 'ENABLED'),
