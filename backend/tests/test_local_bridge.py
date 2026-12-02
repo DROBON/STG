@@ -95,6 +95,24 @@ class StateTests(unittest.TestCase):
         self.assertFalse(state.observation_is_current(latest, now + 1))
         self.assertEqual(state.status(now + 1)['signal'], 'WAIT')
 
+    def test_concurrent_same_market_refresh_rejects_delayed_observation(self):
+        state = State(); now = time.time()
+        state.update(event(when=now), now)
+        captured = state.capture_observation(now)
+        ready = threading.Event(); refreshed = threading.Event(); result = []
+        def delayed_check():
+            ready.set()
+            if refreshed.wait(2):
+                result.append(state.observation_is_current(captured, now + 1))
+        thread = threading.Thread(target=delayed_check)
+        thread.start()
+        self.assertTrue(ready.wait(2))
+        state.update(event(when=now + 1), now + 1)
+        refreshed.set(); thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result, [False])
+        self.assertEqual(state.status(now + 1)['signal'], 'WAIT')
+
     def test_observation_from_different_state_never_matches(self):
         first, second = State(), State(); now = time.time()
         first.update(event(when=now), now)

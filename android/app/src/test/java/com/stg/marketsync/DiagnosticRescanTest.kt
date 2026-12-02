@@ -30,6 +30,7 @@ class DiagnosticRescanTest {
         assertTrue(scan.observe(frame(5, revision = 2), ocr(5)).reason.contains("First"))
         assertTrue(scan.observe(frame(6, revision = 1), ocr(6)).reason.contains("First")) // market ABA
         assertTrue(scan.observe(frame(7, generation = 2), ocr(7)).reason.contains("First"))
+        assertTrue(scan.observe(frame(8, generation = 2), ocr(8).copy(bounds = listOf(2, 1, 6, 8))).reason.contains("bounds changed"))
     }
     @Test fun staleDuplicateClippedAndMismatchedOcrFailClosed() {
         val scan = DiagnosticRescan(100)
