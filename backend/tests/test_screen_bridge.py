@@ -74,6 +74,55 @@ class ScreenBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 2, self.now + 1, estimate=invalid), self.now + 1)
         self.assertEqual(self.s.status(self.now + 1)['screen_diagnostic']['status'], 'UNAVAILABLE')
 
+    def test_diagnostic_rescan_rechecks_all_gates_atomically_and_consumes_ticket(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':1}, self.now)['rescan']
+        self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
+        result = self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':2}, self.now + 1)
+        self.assertEqual((result['state'], result['classification']), ('WAIT', 'CLIENT_CLAIM'))
+        self.assertEqual((result['baseline_frame_id'], result['frame_id']), (1, 2))
+        self.assertEqual(len(result['status']['gate_evaluation']['gates']), 28)
+        self.assertTrue(all(g['status'] == 'UNKNOWN' for g in result['status']['gate_evaluation']['gates']))
+        self.assertEqual(result['status']['signal'], 'WAIT')
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':2}, self.now + 1)
+
+    def test_rescan_invalidates_on_revision_blank_expiry_and_stale_latest_frame(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        def begin(i, at): return self.s.start_screen_rescan({'lease':lease, 'frame_id':i}, at)['rescan']
+        ticket = begin(1, self.now)
+        self.s.screen_frame(frame(lease, 2, self.now + 1, geometry_status='BLANK_FRAME', candidates=0), self.now + 1)
+        self.s.screen_frame(frame(lease, 3, self.now + 2), self.now + 2)
+        with self.assertRaises(ValueError): self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':3}, self.now + 2)
+        ticket = begin(3, self.now + 2)
+        self.s.screen_frame(frame(lease, 4, self.now + 3), self.now + 3)
+        self.s.screen_frame(frame(lease, 5, self.now + 4), self.now + 4)
+        with self.assertRaises(ValueError): self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':4}, self.now + 4)
+        with self.assertRaises(ValueError): self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':5}, self.now + 4)
+        ticket = begin(5, self.now + 4)
+        self.s.screen_frame(frame(lease, 6, self.now + 5), self.now + 5)
+        with self.assertRaises(ValueError): self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':6}, self.now + 10)
+        self.s.update(event(self.now + 11, market='OTC'), self.now + 11)
+        with self.assertRaises(ValueError): self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':6}, self.now + 11)
+
+    def test_competing_rescan_commits_have_one_winner(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':1}, self.now)['rescan']
+        self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
+        barrier = threading.Barrier(3); results = []
+        def run():
+            barrier.wait()
+            try: results.append(self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':2}, self.now + 1)['state'])
+            except ValueError: results.append('REJECTED')
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for thread in threads: thread.start()
+        barrier.wait()
+        for thread in threads: thread.join(2)
+        self.assertEqual(sorted(results), ['REJECTED', 'WAIT'])
+
     def test_blank_or_unchanged_frame_clears_frame_gate_evidence(self):
         lease = start(self.s, self.now)
         self.s.screen_frame(frame(lease, 1, self.now), self.now)

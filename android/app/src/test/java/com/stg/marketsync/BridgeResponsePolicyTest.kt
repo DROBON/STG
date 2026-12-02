@@ -34,6 +34,13 @@ class BridgeResponsePolicyTest {
         assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 129, "OCR_ESTIMATE"))
         assertFalse(BridgeResponsePolicy.screenMetadataAllowed(id, 1, 5, 1000, "PARTIAL", 4, "VERIFIED"))
     }
+    @Test fun rescanResponseNeverAcceptsDirectionalOrMismatchedFrames() {
+        assertTrue(BridgeResponsePolicy.screenRescanAllowed("WAIT", "CLIENT_CLAIM", 10, 11, 10, 11))
+        assertFalse(BridgeResponsePolicy.screenRescanAllowed("CALL", "CLIENT_CLAIM", 10, 11, 10, 11))
+        assertFalse(BridgeResponsePolicy.screenRescanAllowed("WAIT", "VERIFIED", 10, 11, 10, 11))
+        assertFalse(BridgeResponsePolicy.screenRescanAllowed("WAIT", "CLIENT_CLAIM", 10, 10, 10, 10))
+        assertFalse(BridgeResponsePolicy.screenRescanAllowed("WAIT", "CLIENT_CLAIM", 10, 12, 10, 11))
+    }
     @Test fun screenEstimateMustBeBoundedOhlcAndOnlyInPartialGeometry() {
         val valid = mapOf("open" to "1.125", "high" to "1.200", "low" to "1.000", "close" to "1.175")
         assertTrue(BridgeResponsePolicy.screenEstimateAllowed(null, "MISSING"))

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import ssl
+import socket
 import subprocess
 import tempfile
 import threading
@@ -209,7 +210,7 @@ class TlsIntegrationTests(unittest.TestCase):
         cls.server = LocalServer(('127.0.0.1', 0), cls.token.encode())
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cls.config / 'cert.pem', cls.config / 'key.pem')
-        cls.server.socket = context.wrap_socket(cls.server.socket, server_side=True)
+        cls.server.socket = context.wrap_socket(cls.server.socket, server_side=True, do_handshake_on_connect=False)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True); cls.thread.start()
         cls.client_context = ssl.create_default_context(cafile=str(cls.config / 'cert.pem'))
 
@@ -288,6 +289,39 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(raw(base + [('Transfer-Encoding','identity')]), 400)
         self.assertEqual(raw([('Host',host), ('X-Local-Token',self.token), ('Content-Length','+' + str(len(body)))]), 400)
         self.assertEqual(raw(base + [('Origin',f'https://{host}')]), 403)
+
+    def test_idle_tls_handshake_does_not_block_other_clients(self):
+        # A TCP peer that never starts TLS used to block the accept loop before
+        # the handler timeout and worker limit could take effect.
+        with socket.create_connection(('127.0.0.1', self.server.server_port), timeout=2):
+            code, result = self.call('GET', '/api/status')
+            self.assertEqual(code, 200)
+            self.assertEqual(result['status']['signal'], 'WAIT')
+
+    def test_screen_rescan_https_rechecks_latest_frame_and_remains_wait(self):
+        status, response = self.call('POST', '/api/detection/event', event())
+        self.assertEqual(status, 200)
+        current = response['status']
+        _, lease_response = self.call('POST', '/api/screen/start', {'instance':current['observation_instance'],
+                                                                     'revision':current['observation_revision']})
+        lease = lease_response['lease']; now_ms = int(time.time() * 1000)
+        first = {'lease':lease, 'frame_id':1, 'observed_at_ms':now_ms,
+                 'geometry_status':'PARTIAL', 'candidates':1, 'ocr_status':'OCR_ESTIMATE'}
+        self.assertEqual(self.call('POST', '/api/screen/frame', first)[0], 200)
+        baseline = {'lease':lease, 'frame_id':1}
+        self.assertEqual(self.call('POST', '/api/screen/rescan/start', baseline, token='bad')[0], 401)
+        self.assertEqual(self.call('POST', '/api/screen/rescan/start', baseline, origin='https://evil.example')[0], 403)
+        code, ticket = self.call('POST', '/api/screen/rescan/start', baseline)
+        self.assertEqual(code, 200)
+        second = {**first, 'frame_id':2, 'observed_at_ms':now_ms + 1}
+        self.assertEqual(self.call('POST', '/api/screen/frame', second)[0], 200)
+        request = {'lease':lease, 'rescan':ticket['rescan'], 'frame_id':2}
+        code, result = self.call('POST', '/api/screen/rescan/finish', request)
+        self.assertEqual(code, 200); self.assertEqual(result['state'], 'WAIT')
+        self.assertEqual(result['status']['signal'], 'WAIT')
+        self.assertEqual(len(result['status']['gate_evaluation']['gates']), 28)
+        self.assertTrue(all(g['status'] == 'UNKNOWN' for g in result['status']['gate_evaluation']['gates']))
+        self.assertEqual(self.call('POST', '/api/screen/rescan/finish', request)[0], 400)
 
     def test_screen_metadata_https_contract_is_wait_only_and_not_browser_writable(self):
         status, result = self.call('POST', '/api/detection/event', event())

@@ -102,22 +102,24 @@ object BackendBridge {
         val frameId: Long, val observedAt: Long, val geometry: String, val candidates: Int, val ocr: String,
         val estimate: Map<String, String>?, val result: (String) -> Unit)
     private data class ScreenLease(val config: BridgeConfig.Connection, val instance: String, val revision: Long, val id: String)
+    private data class ScreenRescan(val lease: String, val id: String, val baseline: Long)
     private val screenExecutor = Executors.newSingleThreadExecutor()
     private var screenEnabled = false
     private var screenEpoch = 0L
     private var screenRunning = false
     private var screenPending: ScreenWork? = null
     private var screenLease: ScreenLease? = null
+    private var screenRescan: ScreenRescan? = null
     private var screenConnection: HttpsURLConnection? = null
 
     @Synchronized fun enableScreenDiagnostics() {
-        screenEpoch += 1; screenEnabled = true; screenPending = null; screenLease = null
+        screenEpoch += 1; screenEnabled = true; screenPending = null; screenLease = null; screenRescan = null
     }
 
     @Synchronized fun disableScreenDiagnostics() {
         screenEnabled = false; screenEpoch += 1; screenPending = null
         screenConnection?.disconnect()
-        val old = screenLease; screenLease = null
+        val old = screenLease; screenLease = null; screenRescan = null
         if (old != null) screenExecutor.execute { try { screenRequest(old.config, "/api/screen/stop", JSONObject().put("lease", old.id), null) } catch (_: Exception) {} }
     }
 
@@ -165,7 +167,7 @@ object BackendBridge {
                         try { screenRequest(config, "/api/screen/stop", JSONObject().put("lease", id), null) } catch (_: Exception) {}
                         continue
                     }
-                    synchronized(this) { if (screenEnabled && screenEpoch == work.epoch) screenLease = lease }
+                    synchronized(this) { if (screenEnabled && screenEpoch == work.epoch) { screenLease = lease; screenRescan = null } }
                 }
                 val chosenLease = lease ?: error("Screen lease unavailable")
                 val body = JSONObject().put("lease", chosenLease.id).put("frame_id", work.frameId).put("observed_at_ms", work.observedAt)
@@ -177,9 +179,42 @@ object BackendBridge {
                     response.optString("observation_instance") == snapshot.bridgeInstance &&
                     response.optLong("observation_revision", -1) == snapshot.bridgeRevision &&
                     diagnostic.optLong("frame_id", -1) == work.frameId && diagnostic.optString("classification") == "CLIENT_CLAIM")
-                if (currentScreen(work)) work.result("Backend WAIT: screen metadata is an unverified client claim; candle time, scale and closure unknown.")
+                var rechecked = false
+                // A server-side diagnostic recheck consumes a ticket against a later
+                // frame while holding its revision lock; it can never authorize a signal.
+                val previous = synchronized(this) { val old = screenRescan; screenRescan = null; old }
+                if (work.geometry == "PARTIAL" && previous != null && previous.lease == chosenLease.id &&
+                    previous.baseline < work.frameId && currentScreen(work)) {
+                    try {
+                        val checked = screenRequest(config, "/api/screen/rescan/finish", JSONObject()
+                            .put("lease", chosenLease.id).put("rescan", previous.id).put("frame_id", work.frameId), work.epoch)
+                        val checkedStatus = checked.optJSONObject("status")
+                        rechecked = BridgeResponsePolicy.screenRescanAllowed(checked.optString("state"), checked.optString("classification"),
+                            checked.optLong("baseline_frame_id", -1), checked.optLong("frame_id", -1), previous.baseline, work.frameId) &&
+                            BridgeResponsePolicy.isWait(checkedStatus?.optString("state"), checkedStatus?.optString("signal")) &&
+                            checkedStatus?.optString("observation_instance") == snapshot.bridgeInstance &&
+                            checkedStatus?.optLong("observation_revision", -1) == snapshot.bridgeRevision
+                    } catch (_: Exception) { /* Stale, revoked or unsupported bridge: remain WAIT. */ }
+                }
+                if (work.geometry == "PARTIAL" && currentScreen(work)) {
+                    try {
+                        val ticket = screenRequest(config, "/api/screen/rescan/start", JSONObject()
+                            .put("lease", chosenLease.id).put("frame_id", work.frameId), work.epoch)
+                        val id = ticket.optString("rescan", "")
+                        if (ticket.optString("state") == "WAIT" && ticket.optString("classification") == "CLIENT_CLAIM" &&
+                            id.matches(Regex("[0-9a-f]{32}")) && currentScreen(work)) {
+                            synchronized(this) {
+                                if (screenEnabled && screenEpoch == work.epoch && screenLease == chosenLease)
+                                    screenRescan = ScreenRescan(chosenLease.id, id, work.frameId)
+                            }
+                        }
+                    } catch (_: Exception) { /* No diagnostic ticket; never change WAIT. */ }
+                }
+                if (currentScreen(work)) work.result(if (rechecked)
+                    "Backend WAIT: a newer unverified frame was rechecked; source, timeframe and closure remain unknown."
+                    else "Backend WAIT: screen metadata is an unverified client claim; candle time, scale and closure unknown.")
             } catch (_: Exception) {
-                synchronized(this) { if (screenEpoch == work.epoch) screenLease = null }
+                synchronized(this) { if (screenEpoch == work.epoch) { screenLease = null; screenRescan = null } }
                 if (currentScreen(work)) work.result("Backend screen diagnostic unavailable; WAIT. Retry on a later frame.")
             }
         }

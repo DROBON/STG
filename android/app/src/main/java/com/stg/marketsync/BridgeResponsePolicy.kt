@@ -24,6 +24,11 @@ object BridgeResponsePolicy {
             high >= open && high >= low && high >= close && low <= open && low <= close
         } catch (_: Exception) { false }
     }
+    fun screenRescanAllowed(state: String?, classification: String?, baseline: Long, frame: Long,
+                            expectedBaseline: Long, expectedFrame: Long): Boolean =
+        state == "WAIT" && classification == "CLIENT_CLAIM" && baseline > 0 && frame > baseline &&
+            baseline == expectedBaseline && frame == expectedFrame
+
     fun screenMetadataAllowed(instance: String, revision: Long, frameId: Long, observedAt: Long,
                               geometry: String, candidates: Int, ocr: String): Boolean =
         instance.matches(Regex("[0-9a-f]{32}")) && revision in 1..9007199254740992L &&

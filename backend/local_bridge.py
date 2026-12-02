@@ -16,6 +16,7 @@ import re
 import secrets
 import sqlite3
 import ssl
+import sys
 import threading
 import time
 from http.cookies import CookieError, SimpleCookie
@@ -146,7 +147,7 @@ class State:
             self.screen_lease = {'id':secrets.token_hex(16), 'revision':self.observation_revision,
                                  'generation':self.generation, 'asset':event['asset'], 'market_type':event['market_type'],
                                  'issued_at':now, 'expires_at':min(now + TTL, event['timestamp'] + TTL),
-                                 'last_id':0, 'last_at':None, 'frame':None}
+                                 'last_id':0, 'last_at':None, 'frame':None, 'rescan':None}
             return {'lease':self.screen_lease['id'], 'expires_at':self.screen_lease['expires_at'], 'state':'WAIT'}
 
     def screen_frame(self, request, now=None):
@@ -197,12 +198,64 @@ class State:
                 raise ValueError('stale or replayed screen claim')
             lease['last_id'], lease['last_at'] = request['frame_id'], observed_at
             self.screen_last_at = observed_at
+            if request['geometry_status'] != 'PARTIAL':
+                lease['rescan'] = None  # Never bridge across a blank or invalid frame.
             lease['frame'] = {'frame_id':request['frame_id'], 'observed_at':observed_at, 'acquired_at':now,
                               'expires_at':min(observed_at + 6, lease['expires_at']),
                               'geometry_status':request['geometry_status'], 'candidates':request['candidates'],
                               'ocr_status':request['ocr_status'], 'estimate_processed':estimate is not None}
             # OHLC is evaluated for this response only; it is not retained in the lease.
             return self._status(now, estimate=dict(estimate) if estimate is not None else None)
+
+    def start_screen_rescan(self, request, now=None):
+        """Start a revocable, diagnostic-only fresh-frame recheck; never authorize signals."""
+        now = time.time() if now is None else now
+        if (not isinstance(request, dict) or set(request) != {'lease', 'frame_id'} or
+                not isinstance(request['lease'], str) or re.fullmatch(r'[0-9a-f]{32}', request['lease']) is None or
+                type(request['frame_id']) is not int or not 1 <= request['frame_id'] <= 2**53):
+            raise ValueError('invalid rescan request')
+        with self.lock:
+            self._status(now)  # Applies expiry and clock-rollback invalidation under the same lock.
+            lease = self.screen_lease
+            if (lease is None or not hmac.compare_digest(lease['id'], request['lease']) or
+                    lease['frame'] is None or lease['frame']['frame_id'] != request['frame_id'] or
+                    lease['frame']['geometry_status'] != 'PARTIAL'):
+                raise ValueError('rescan baseline unavailable')
+            token = secrets.token_hex(16)
+            lease['rescan'] = {'id':token, 'frame_id':request['frame_id'],
+                               'observed_at':lease['frame']['observed_at'], 'issued_at':now,
+                               'expires_at':min(now + 5, lease['frame']['expires_at'], lease['expires_at'])}
+            return {'rescan':token, 'state':'WAIT', 'classification':'CLIENT_CLAIM'}
+
+    def finish_screen_rescan(self, request, now=None):
+        """Consume a ticket and atomically re-evaluate the latest frame, still WAIT-only.
+
+        This cannot verify geometry, OCR, scale, timeframe, closure or source. It
+        is not K3 signal authorization. A ticket cannot cross a revoked lease.
+        """
+        now = time.time() if now is None else now
+        if (not isinstance(request, dict) or set(request) != {'lease', 'rescan', 'frame_id'} or
+                not isinstance(request['lease'], str) or re.fullmatch(r'[0-9a-f]{32}', request['lease']) is None or
+                not isinstance(request['rescan'], str) or re.fullmatch(r'[0-9a-f]{32}', request['rescan']) is None or
+                type(request['frame_id']) is not int or not 1 <= request['frame_id'] <= 2**53):
+            raise ValueError('invalid rescan request')
+        with self.lock:
+            self._status(now)
+            lease = self.screen_lease
+            if (lease is None or not hmac.compare_digest(lease['id'], request['lease']) or
+                    lease['rescan'] is None or not hmac.compare_digest(lease['rescan']['id'], request['rescan'])):
+                raise ValueError('rescan unavailable')
+            ticket, lease['rescan'] = lease['rescan'], None  # One attempt, including failed attempts.
+            current = lease['frame']
+            if (not ticket['issued_at'] <= now <= ticket['expires_at'] or current is None or
+                    current['geometry_status'] != 'PARTIAL' or current['frame_id'] != request['frame_id'] or
+                    current['frame_id'] <= ticket['frame_id'] or current['observed_at'] <= ticket['observed_at']):
+                raise ValueError('rescan stale, changed or incomplete')
+            # State.lock covers comparison, all-gate evaluation and response snapshot.
+            status = self._status(now)
+            return {'state':'WAIT', 'classification':'CLIENT_CLAIM', 'baseline_frame_id':ticket['frame_id'],
+                    'frame_id':current['frame_id'], 'status':status,
+                    'reason':'Fresh client frame re-evaluated; source, geometry, timeframe and candle closure remain unverified.'}
 
     def stop_screen(self, request):
         if (not isinstance(request, dict) or set(request) != {'lease'} or not isinstance(request['lease'], str) or
@@ -312,6 +365,12 @@ class LocalServer(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self.client_slots.release()
+
+    def handle_error(self, request, client_address):
+        # Invalid/aborted TLS handshakes are untrusted local input, not an app crash.
+        if isinstance(sys.exc_info()[1], ssl.SSLError):
+            return
+        super().handle_error(request, client_address)
 
     def issue_session(self):
         now = time.monotonic()
@@ -562,7 +621,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(503, {'error': 'too many sessions'}); return
             self.redirect([('Set-Cookie', f'stg_session={session}; Max-Age={SESSION_TTL}; Secure; HttpOnly; SameSite=Strict; Path=/')]); return
         if not self.authorized(): return
-        if path not in ('/api/detection/event', '/api/screen/start', '/api/screen/frame', '/api/screen/stop'):
+        if path not in ('/api/detection/event', '/api/screen/start', '/api/screen/frame', '/api/screen/stop',
+                        '/api/screen/rescan/start', '/api/screen/rescan/finish'):
             self.reply(404, {'error': 'not found'}); return
         try:
             request = json.loads(self.bounded_body(MAX_BODY).decode('utf-8'), object_pairs_hook=unique_json_object)
@@ -570,6 +630,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, self.server.state.start_screen(request)); return
             if path == '/api/screen/stop':
                 self.reply(200, self.server.state.stop_screen(request)); return
+            if path == '/api/screen/rescan/start':
+                self.reply(200, self.server.state.start_screen_rescan(request)); return
+            if path == '/api/screen/rescan/finish':
+                self.reply(200, self.server.state.finish_screen_rescan(request)); return
             status = (self.server.state.screen_frame(request) if path == '/api/screen/frame'
                       else self.server.state.update(request))
         except (ValueError, UnicodeError, json.JSONDecodeError, RecursionError, TypeError):
@@ -624,7 +688,9 @@ def main():
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(str(args.config_dir / 'cert.pem'), str(args.config_dir / 'key.pem'))
-    server.socket = context.wrap_socket(server.socket, server_side=True)
+    # Defer handshakes to bounded worker threads. An idle local client must
+    # not block accept() before Handler.setup can apply the socket timeout.
+    server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     print(f'STG local bridge on https://127.0.0.1:{args.port} — WAIT only', flush=True)
     try:
         server.serve_forever()
