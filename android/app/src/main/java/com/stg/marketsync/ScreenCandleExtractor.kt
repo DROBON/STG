@@ -58,10 +58,55 @@ object ScreenCandleExtractor {
  * No pixel data or prices are retained. Confined to the capture worker.
  */
 class ChartLayoutGuard {
-    data class Observation(val state: String, val reason: String)
+    data class Observation(val state: String, val reason: String, val segmentId: String? = null,
+                           val samples: Int = 0, val candidateState: String = "UNKNOWN")
     private data class Layout(val width: Int, val height: Int, val fixedShapes: List<ScreenCandleExtractor.Shape>, val lastX: Pair<Int, Int>)
+    private data class Segment(val id: String, val generation: Int, val revision: Long,
+                               val last: ScreenCandleExtractor.Shape, val samples: Int)
     private var prior: Layout? = null
-    fun reset() { prior = null }
+    private var segment: Segment? = null
+    private var frameWatermark = 0L
+    private var elapsedWatermark = 0L
+    private var wallWatermark = 0L
+    fun reset() { prior = null; segment = null }
+
+    /**
+     * Track a conservative geometric association, not a candle identity. Any
+     * skipped/old frame, changed scope, shrink or moved opening pixel breaks
+     * the segment; a later frame must establish a new baseline. Even agreement
+     * cannot prove price scale, candle time, market freshness or closure.
+     */
+    fun observeFrame(width: Int, height: Int, shapes: List<ScreenCandleExtractor.Shape>, frameId: Long,
+                     elapsedMs: Long, wallMs: Long, generation: Int, revision: Long): Observation {
+        if (frameId <= frameWatermark) {
+            reset(); return Observation("UNKNOWN", "Replayed or reordered frame; association discarded")
+        }
+        val previousFrame = frameWatermark
+        frameWatermark = frameId // A malformed frame cannot be replayed with corrected contents.
+        if (elapsedMs <= 0 || wallMs <= 0 || elapsedMs <= elapsedWatermark || wallMs <= wallWatermark || generation < 0 || revision < 0) {
+            reset(); return Observation("UNKNOWN", "Invalid frame time or scope; association discarded")
+        }
+        val gap = previousFrame > 0 && (frameId != previousFrame + 1 || elapsedMs - elapsedWatermark > 5000L)
+        elapsedWatermark = elapsedMs; wallWatermark = wallMs
+        val old = segment
+        if (gap || (old != null && (old.generation != generation || old.revision != revision))) {
+            reset(); return Observation("CHANGED", "Skipped frame or capture/market revision changed; reacquire baseline")
+        }
+        val layout = observe(width, height, shapes)
+        if (layout.state == "UNKNOWN" || layout.state == "CHANGED") {
+            reset(); return layout
+        }
+        val latest = shapes.last()
+        if (old != null) {
+            fun openPixel(s: ScreenCandleExtractor.Shape) = if (s.direction == "BULLISH_COLOR") s.bodyBottom else s.bodyTop
+            if (latest.top > old.last.top || latest.bottom < old.last.bottom || openPixel(latest) != openPixel(old.last) || old.samples >= 1000000) {
+                reset(); return Observation("CHANGED", "Candidate geometry contradicts association; reacquire baseline")
+            }
+        }
+        val current = Segment(old?.id ?: java.util.UUID.randomUUID().toString(), generation, revision, latest, (old?.samples ?: 0) + 1)
+        segment = current
+        return Observation(layout.state, layout.reason, current.id, current.samples, "UNANCHORED")
+    }
 
     fun observe(width: Int, height: Int, shapes: List<ScreenCandleExtractor.Shape>): Observation {
         if (width !in 1..4096 || height !in 1..4096 || shapes.size !in 2..128 ||

@@ -315,10 +315,11 @@ class ScreenCaptureService : Service() {
                         } else if (ocrFailed) ocrText = "OCR_UNAVAILABLE: restart capture to retry"
                         ScreenCandleExtractor.extract(pixels, w, h, bull, bear)
                     } finally { pixels.fill(0) } // Best effort; OS buffers are managed by Android.
-                    val layout = if (contextConflict || result.status != "PARTIAL" || health.state == "UNCHANGED_UNVERIFIED") {
+                    val sampledOcrUnknown = ocrResult != null && ocrResult?.status != "OCR_ESTIMATE"
+                    val layout = if (contextConflict || ocrFailed || sampledOcrUnknown || result.status != "PARTIAL" || health.state == "UNCHANGED_UNVERIFIED") {
                         chartLayout.reset()
                         ChartLayoutGuard.Observation("UNKNOWN", "Geometry or context unavailable; scale continuity unknown")
-                    } else chartLayout.observe(w, h, result.shapes)
+                    } else chartLayout.observeFrame(w, h, result.shapes, currentFrameId, now, observedAt, rev, market.revision)
                     if (layout.state in setOf("UNKNOWN", "CHANGED")) {
                         estimateInputs = null
                         diagnosticRescan.reset(); chartIdentity.reset()
@@ -372,7 +373,7 @@ class ScreenCaptureService : Service() {
                     else if (layout.state != "STABLE_UNVERIFIED") ScreenObservationState.Snapshot("INVALID",
                         "Layout ${layout.state}: ${layout.reason}. No estimate or candle identity; WAIT.", observedAt, 0, currentFrameId, metadataOcr)
                     else ScreenObservationState.Snapshot(result.status,
-                        "Frame $currentFrameId · consented screen capture, source unverified · chart crop screen bounds=($l,$t,$rgt,$bot), $w × $h; $geometry; sampled change=${health.state}. $ocrText. $contextText. Chart identity ${identity.status} (never verified). Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
+                        "Frame $currentFrameId · consented screen capture, source unverified · chart crop screen bounds=($l,$t,$rgt,$bot), $w × $h; $geometry; sampled change=${health.state}. Geometry segment ${layout.segmentId ?: "UNKNOWN"}, ${layout.samples} samples, candidate ${layout.candidateState}; no candle identity or closure. $ocrText. $contextText. Chart identity ${identity.status} (never verified). Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
                     val claimedPeriod = if (snapshot.status == "PARTIAL") timeframeClaim else null
                     val sessionClaim = if (claimedPeriod != null) identity.sessionId else null
                     main.post { publishFrame(market, rev, now, snapshot, estimatePayload, claimedPeriod, sessionClaim) }
