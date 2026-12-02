@@ -46,6 +46,18 @@ class DiagnosticRescanTest {
         assertTrue(scan.observe(frame(6, 1104), ocr(6)).reason.contains("Invalid"))
         assertTrue(scan.observe(frame(7, 1106), ocr(7)).reason.contains("First"))
     }
+    @Test fun resetAndMalformedFramesCannotReopenReplayWatermark() {
+        val scan = DiagnosticRescan()
+        assertTrue(scan.observe(frame(1), ocr(1)).reason.contains("First"))
+        scan.reset()
+        assertTrue(scan.observe(frame(1), ocr(1)).reason.contains("Invalid"))
+        assertTrue(scan.observe(frame(2), ocr(2).copy(frameId = 1)).reason.contains("Invalid"))
+        assertTrue(scan.observe(frame(2), ocr(2)).reason.contains("Invalid"))
+        assertTrue(scan.observe(frame(3), ocr(3)).reason.contains("First"))
+        assertTrue(scan.observe(frame(4).copy(observedAtMs = 100003), ocr(4).copy(observedAtMs = 100003)).reason.contains("Invalid"))
+        assertTrue(scan.observe(frame(5), ocr(5)).reason.contains("First"))
+        assertEquals("WAIT", scan.observe(frame(6), ocr(6)).status)
+    }
     @Test fun unknownOcrAndResetNeverCarryPriorEvidence() {
         val scan = DiagnosticRescan()
         scan.observe(frame(1), ocr(1))

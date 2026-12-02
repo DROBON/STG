@@ -266,15 +266,16 @@ class ResearchOutcomeHistory:
             raise ValueError('invalid outcome filter')
         if category is not None and category != 'HYPOTHETICAL_BACKTEST':
             return []  # No authenticated broker or observational outcome producer exists.
+        now = time.time()
         with self.lock, closing(self._connect()) as db:
             rows = db.execute('SELECT record_key,recorded_at,input_digest,asset,market_type,period_seconds,fold_index,test_start,test_end,correct,incorrect,draw,record_digest '
-                              'FROM research_outcomes WHERE recorded_at >= ? ORDER BY id DESC LIMIT ?', (time.time() - MAX_AGE, limit)).fetchall()
+                              'FROM research_outcomes WHERE recorded_at >= ? ORDER BY id DESC LIMIT ?', (now - MAX_AGE, limit)).fetchall()
         fields = ('recorded_at','input_sha256','asset_claim','market_type_claim','period_seconds','fold_index','test_start','test_end','correct','incorrect','draw')
         result = []
         for row in rows:
             key, stamp, digest, asset, market, period, fold, start, end, correct, incorrect, draw, checksum = row
             if (not isinstance(key, str) or re.fullmatch(r'[0-9a-f]{64}', key) is None or
-                type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp < 0 or
+                type(stamp) not in (int, float) or not math.isfinite(stamp) or not 0 <= stamp <= now or
                 not isinstance(digest, str) or re.fullmatch(r'[0-9a-f]{64}', digest) is None or
                 not isinstance(asset, str) or re.fullmatch(r'[A-Z]{3}/[A-Z]{3,4}', asset) is None or
                 market not in ('NORMAL', 'OTC') or type(period) is not int or not 1 <= period <= 86400 or

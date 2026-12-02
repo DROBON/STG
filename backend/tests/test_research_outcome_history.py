@@ -62,6 +62,12 @@ class ResearchOutcomeHistoryTests(unittest.TestCase):
         for now in (float('nan'), -1, True):
             with self.assertRaises(ValueError): self.history.record_research(self.report, now)
 
+    def test_clock_rollback_does_not_return_future_records(self):
+        self.history.record_research(self.report, self.now)
+        with patch('backend.detection_history.time.time', return_value=self.now - 1):
+            with self.assertRaises(ValueError): self.history.recent()
+        self.assertEqual(len(self.history.recent()), 2)
+
     def test_tampered_row_is_not_returned_as_a_valid_outcome(self):
         self.history.record_research(self.report, self.now)
         with sqlite3.connect(self.path) as db:

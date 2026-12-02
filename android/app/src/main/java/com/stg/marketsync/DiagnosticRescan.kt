@@ -13,13 +13,22 @@ class DiagnosticRescan(private val maxAgeMs: Long = 10000L) {
     private var baseline: Baseline? = null
     private var lastId = 0L
     private var lastTime = 0L
+    private var lastWallTime = 0L
 
     init { require(maxAgeMs in 1..30000) }
-    fun reset() { baseline = null; lastId = 0L; lastTime = 0L }
+    // Clear evidence but retain the session watermark: resets must not make a
+    // previously consumed frame fresh again. A new capture service creates a new instance.
+    fun reset() { baseline = null }
 
     /** OCR null means not sampled; a sampled UNKNOWN or FAILED result invalidates the baseline. */
     fun observe(frame: Frame, ocr: OcrProvider.Result?): Result {
-        if (frame.id <= lastId || frame.elapsedMs <= 0 || frame.observedAtMs <= 0 || (lastTime > 0 && frame.elapsedMs < lastTime) ||
+        if (frame.id <= lastId) {
+            reset()
+            return Result(reason = "Invalid frame, geometry or OCR association; prior recheck discarded")
+        }
+        lastId = frame.id // Consume even when the rest of this frame is malformed.
+        if (frame.elapsedMs <= 0 || frame.observedAtMs <= 0 || (lastTime > 0 && frame.elapsedMs <= lastTime) ||
+            (lastWallTime > 0 && frame.observedAtMs <= lastWallTime) ||
             frame.width !in 1..4096 || frame.height !in 1..4096 || frame.shapes.isEmpty() ||
             frame.shapes.size > 128 || frame.shapes.any { s ->
                 s.clipped || s.direction !in setOf("BULLISH_COLOR", "BEARISH_COLOR") ||
@@ -30,7 +39,7 @@ class DiagnosticRescan(private val maxAgeMs: Long = 10000L) {
             reset()
             return Result(reason = "Invalid frame, geometry or OCR association; prior recheck discarded")
         }
-        lastId = frame.id; lastTime = frame.elapsedMs
+        lastTime = frame.elapsedMs; lastWallTime = frame.observedAtMs
         val current = frame.copy(shapes = frame.shapes.toList())
         val previous = baseline
         if (previous != null && (current.generation != previous.frame.generation ||
