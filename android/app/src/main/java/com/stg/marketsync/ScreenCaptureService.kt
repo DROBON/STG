@@ -46,6 +46,7 @@ class ScreenCaptureService : Service() {
     private var allowOtc = false
     private var sendDiagnostics = false
     private var lastDiagnosticSent = 0L // Main thread; metadata transport is separately opted in.
+    private var lastDiagnosticStatus = ""
     private var ocrCrop: FloatArray? = null
     private var ocr: LocalTextOcr? = null // Worker only.
     private var ocrFailed = false
@@ -109,7 +110,7 @@ class ScreenCaptureService : Service() {
             }
             RESUME -> if (active && paused) {
                 try {
-                    generation++; paused = false; lastFrame = SystemClock.elapsedRealtime(); lastDiagnosticSent = 0L
+                    generation++; paused = false; lastFrame = SystemClock.elapsedRealtime(); lastDiagnosticSent = 0L; lastDiagnosticStatus = ""
                     if (sendDiagnostics) BackendBridge.enableScreenDiagnostics()
                     val next = createReader(); reader = next
                     display?.setSurface(next.surface) ?: error("Display unavailable")
@@ -164,7 +165,7 @@ class ScreenCaptureService : Service() {
             val r = createReader(); reader = r
             display = p.createVirtualDisplay("STG user observation", width, height, density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, main) ?: error("Display unavailable")
-            active = true; paused = false; lastFrame = SystemClock.elapsedRealtime(); lastDiagnosticSent = 0L
+            active = true; paused = false; lastFrame = SystemClock.elapsedRealtime(); lastDiagnosticSent = 0L; lastDiagnosticStatus = ""
             if (sendDiagnostics) BackendBridge.enableScreenDiagnostics()
             ScreenObservationState.set(ScreenObservationState.Snapshot("STARTING", "Waiting for screen frames; no verified market data"))
             main.postDelayed(watchdog, 2000)
@@ -219,7 +220,7 @@ class ScreenCaptureService : Service() {
                         diagnosticRescan.reset()
                         pixels.fill(0)
                         main.post {
-                            publishFrame(market, rev, now, ScreenObservationState.Snapshot("BLANK_FRAME", "Uniform selected region; no OCR or candidates", observedAt))
+                            publishFrame(market, rev, now, ScreenObservationState.Snapshot("BLANK_FRAME", "Uniform selected region; no OCR or candidates", observedAt, 0, currentFrameId, if (ocrCrop == null) "DISABLED" else "NOT_SAMPLED"))
                         }
                         return@use
                     }
@@ -302,8 +303,9 @@ class ScreenCaptureService : Service() {
                 published = true
             }
         }
-        if (published && sendDiagnostics && snapshot.frameId > 0 && acquiredAt - lastDiagnosticSent >= 4000L) {
-            lastDiagnosticSent = acquiredAt
+        if (published && sendDiagnostics && snapshot.frameId > 0 &&
+            (snapshot.status != lastDiagnosticStatus || acquiredAt - lastDiagnosticSent >= 4000L)) {
+            lastDiagnosticSent = acquiredAt; lastDiagnosticStatus = snapshot.status
             BackendBridge.submitScreenDiagnostics(this, market, snapshot.frameId, snapshot.observedAt,
                 snapshot.status, snapshot.candidates, snapshot.ocrStatus) { message ->
                 main.post {

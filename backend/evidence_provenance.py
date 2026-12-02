@@ -162,17 +162,18 @@ class LiveEvidenceLedger:
                                                       market_type=claim.market_type, generation=generation, revision=revision)
                     if result != 'CLIENT_CLAIM_NOT_VERIFIED':
                         del evidence[gate_id]
-            if screen_claim is not None:
+            if screen_claim is not None and screen_claim['geometry_status'] in ('PARTIAL', 'MISSING'):
                 # Supplied only by State after its lease/revision/freshness checks.
                 # A local token cannot authenticate an Android frame or broker.
                 evidence['SCREEN_CURRENT'] = Evidence({'frame_id': screen_claim['frame_id'],
                     'foreground': True, 'time': screen_claim['observed_at']}, screen_claim['observed_at'],
                     'UNVERIFIED', 'SCREEN', screen_claim['frame_id'])
-                evidence['EXTRACTION_QUALITY'] = Evidence({'classification':'SCREEN_ESTIMATED'},
-                    screen_claim['observed_at'], 'UNVERIFIED', 'SCREEN_ESTIMATED', screen_claim['frame_id'])
+                if screen_claim['geometry_status'] == 'PARTIAL':
+                    evidence['EXTRACTION_QUALITY'] = Evidence({'classification':'SCREEN_ESTIMATED'},
+                        screen_claim['observed_at'], 'UNVERIFIED', 'SCREEN_ESTIMATED', screen_claim['frame_id'])
             report = evaluate_gates(evidence, now, {'max_evidence_age_seconds': self.ttl, 'max_age_seconds': 6})
             for gate in report['gates']:
-                is_screen = screen_claim is not None and gate['id'] in ('SCREEN_CURRENT', 'EXTRACTION_QUALITY')
+                is_screen = screen_claim is not None and gate['id'] in evidence and gate['id'] in ('SCREEN_CURRENT', 'EXTRACTION_QUALITY')
                 gate_provenance = dict(provenance) if provenance is not None and gate['id'] in evidence and not is_screen else None
                 gate['provenance'] = ({'status':'CLIENT_CLAIM', 'source_identity':'LOCAL_CLIENT_UNVERIFIED',
                     'source_type':'SCREEN_DIAGNOSTIC_CLAIM', 'verification_method':'SCHEMA_ONLY_NO_SOURCE_VERIFICATION',

@@ -142,7 +142,8 @@ class State:
                 raise ValueError('market observation unavailable or changed')
             self.screen_lease = {'id':secrets.token_hex(16), 'revision':self.observation_revision,
                                  'generation':self.generation, 'asset':event['asset'], 'market_type':event['market_type'],
-                                 'expires_at':min(now + TTL, event['timestamp'] + TTL), 'last_id':0, 'last_at':None, 'frame':None}
+                                 'issued_at':now, 'expires_at':min(now + TTL, event['timestamp'] + TTL),
+                                 'last_id':0, 'last_at':None, 'frame':None}
             return {'lease':self.screen_lease['id'], 'expires_at':self.screen_lease['expires_at'], 'state':'WAIT'}
 
     def screen_frame(self, request, now=None):
@@ -156,6 +157,13 @@ class State:
                 type(request['candidates']) is not int or not 0 <= request['candidates'] <= 128 or
                 (request['geometry_status'] == 'PARTIAL') != (request['candidates'] > 0) or
                 request['ocr_status'] not in ('DISABLED','NOT_SAMPLED','OCR_ESTIMATE','OCR_UNKNOWN','OCR_FAILED')):
+            # A malformed claim for the active lease must not leave prior screen
+            # evidence visible. No arbitrary client may revoke another lease.
+            lease_id = request.get('lease') if isinstance(request, dict) else None
+            if isinstance(lease_id, str) and re.fullmatch(r'[0-9a-f]{32}', lease_id):
+                with self.lock:
+                    if self.screen_lease and hmac.compare_digest(self.screen_lease['id'], lease_id):
+                        self.screen_lease = None
             raise ValueError('invalid screen claim')
         observed_at = request['observed_at_ms'] / 1000.0
         with self.lock:
@@ -165,7 +173,7 @@ class State:
             event = self.event
             if (lease['revision'] != self.observation_revision or lease['generation'] != self.generation or
                     event is None or (event['asset'], event['market_type']) != (lease['asset'], lease['market_type']) or
-                    not 0 <= now - event['timestamp'] <= TTL or now > lease['expires_at'] or
+                    not 0 <= now - event['timestamp'] <= TTL or not lease['issued_at'] <= now <= lease['expires_at'] or
                     observed_at < event['timestamp'] or not 0 <= now - observed_at <= 6 or request['frame_id'] <= lease['last_id'] or
                     (self.screen_last_at is not None and observed_at <= self.screen_last_at) or
                     (lease['last_at'] is not None and observed_at <= lease['last_at'])):
@@ -225,7 +233,14 @@ class State:
         # Called under State.lock: evaluate only ledger-issued client claims against current revision.
         # No client can choose evidence provenance, trust level or policy through this endpoint.
         lease = self.screen_lease
-        screen = lease['frame'] if lease and lease['frame'] and fresh and lease['revision'] == self.observation_revision and 0 <= now - lease['frame']['observed_at'] <= 6 and now <= lease['frame']['expires_at'] else None
+        if lease and (not fresh or lease['revision'] != self.observation_revision or
+                      not lease['issued_at'] <= now <= lease['expires_at'] or
+                      (lease['frame'] and now < lease['frame']['acquired_at'])):
+            self.screen_lease = None
+            lease = None
+        if lease and lease['frame'] and now > lease['frame']['expires_at']:
+            lease['frame'] = None  # Expired data cannot reappear after a clock change.
+        screen = lease['frame'] if lease and lease['frame'] and 0 <= now - lease['frame']['observed_at'] <= 6 else None
         gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision, screen_claim=screen)
         lifecycle = self.decisions.update(now=now, generation=self.generation, revision=self.observation_revision,
                                           asset=asset, market_type=kind, claimed_at=event['timestamp'] if event else now,

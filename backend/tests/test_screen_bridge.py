@@ -55,6 +55,17 @@ class ScreenBridgeTests(unittest.TestCase):
         lease = start(self.s, self.now + 1)
         with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 1, self.now + 1), self.now + 8)
 
+    def test_blank_or_unchanged_frame_clears_frame_gate_evidence(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        blank = frame(lease, 2, self.now + 1, geometry_status='BLANK_FRAME', candidates=0, ocr_status='NOT_SAMPLED')
+        result = self.s.screen_frame(blank, self.now + 1)
+        self.assertEqual(result['screen_diagnostic']['geometry_status'], 'BLANK_FRAME')
+        gates = {g['id']:g for g in result['gate_evaluation']['gates']}
+        self.assertIsNone(gates['SCREEN_CURRENT']['provenance'])
+        self.assertIsNone(gates['EXTRACTION_QUALITY']['provenance'])
+        self.assertEqual(result['signal'], 'WAIT')
+
     def test_lease_restart_cannot_replay_a_previous_frame_or_precede_header(self):
         lease = start(self.s, self.now)
         with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 1, self.now - 1), self.now)
@@ -80,6 +91,25 @@ class ScreenBridgeTests(unittest.TestCase):
         self.s.update(event(self.now + 1), self.now + 1); done.set(); thread.join(2)
         self.assertFalse(thread.is_alive()); self.assertEqual(result, ['rejected'])
         self.assertEqual(self.s.status(self.now + 1)['signal'], 'WAIT')
+
+    def test_clock_rollback_and_expiry_never_restore_screen_claim(self):
+        lease = start(self.s, self.now + 1)
+        self.s.screen_frame(frame(lease, 1, self.now + 1), self.now + 1)
+        self.assertEqual(self.s.status(self.now + 0.5)['screen_diagnostic']['status'], 'UNAVAILABLE')
+        self.assertEqual(self.s.status(self.now + 2)['screen_diagnostic']['status'], 'UNAVAILABLE')
+        lease = start(self.s, self.now + 2)
+        self.s.screen_frame(frame(lease, 2, self.now + 2), self.now + 2)
+        self.assertEqual(self.s.status(self.now + 9)['screen_diagnostic']['status'], 'UNAVAILABLE')
+        self.assertEqual(self.s.status(self.now + 3)['screen_diagnostic']['status'], 'UNAVAILABLE')
+
+    def test_malformed_current_lease_clears_evidence_but_other_lease_cannot(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        with self.assertRaises(ValueError): self.s.screen_frame(frame('f' * 32, 2, self.now + 1, verified=True), self.now + 1)
+        self.assertEqual(self.s.status(self.now + 1)['screen_diagnostic']['frame_id'], 1)
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 2, self.now + 1, verified=True), self.now + 1)
+        self.assertEqual(self.s.status(self.now + 1)['screen_diagnostic']['status'], 'UNAVAILABLE')
+        with self.assertRaises(ValueError): self.s.screen_frame(frame(lease, 3, self.now + 2), self.now + 2)
 
     def test_malformed_and_forged_values_rejected(self):
         lease = start(self.s, self.now)
