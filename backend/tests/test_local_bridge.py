@@ -321,6 +321,9 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(result['status']['signal'], 'WAIT')
         self.assertEqual(len(result['status']['gate_evaluation']['gates']), 28)
         self.assertTrue(all(g['status'] == 'UNKNOWN' for g in result['status']['gate_evaluation']['gates']))
+        rescan_gate = next(g for g in result['status']['gate_evaluation']['gates'] if g['id'] == 'FINAL_RESCAN')
+        self.assertEqual((rescan_gate['evidence_source'], rescan_gate['source_frame_id']), ('SCREEN', 2))
+        self.assertEqual(rescan_gate['provenance']['status'], 'CLIENT_CLAIM')
         self.assertEqual(self.call('POST', '/api/screen/rescan/finish', request)[0], 400)
 
     def test_screen_metadata_https_contract_is_wait_only_and_not_browser_writable(self):

@@ -271,7 +271,7 @@ class State:
                     current['frame_id'] <= ticket['frame_id'] or current['observed_at'] <= ticket['observed_at']):
                 raise ValueError('rescan stale, changed or incomplete')
             # State.lock covers comparison, all-gate evaluation and response snapshot.
-            status = self._status(now)
+            status = self._status(now, rescan_frame=current['frame_id'])
             return {'state':'WAIT', 'classification':'CLIENT_CLAIM', 'baseline_frame_id':ticket['frame_id'],
                     'frame_id':current['frame_id'], 'status':status,
                     'reason':'Fresh client frame re-evaluated; source, geometry, timeframe and candle closure remain unverified.'}
@@ -312,7 +312,7 @@ class State:
         with self.lock:
             return self._status(time.time() if now is None else now)
 
-    def _status(self, now, tracker_evidence=None, timeframe_claim=None):
+    def _status(self, now, tracker_evidence=None, timeframe_claim=None, rescan_frame=None):
         event = self.event
         fresh = bool(event and -5 <= now - event['timestamp'] <= TTL)
         asset = event['asset'] if fresh else ''
@@ -332,7 +332,8 @@ class State:
         screen = lease['frame'] if lease and lease['frame'] and 0 <= now - lease['frame']['observed_at'] <= 6 else None
         gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision,
                                                     screen_claim=screen, tracker_evidence=tracker_evidence if screen else None,
-                                                    timeframe_claim=timeframe_claim if screen else None)
+                                                    timeframe_claim=timeframe_claim if screen else None,
+                                                    rescan_frame=rescan_frame if screen else None)
         lifecycle = self.decisions.update(now=now, generation=self.generation, revision=self.observation_revision,
                                           asset=asset, market_type=kind, claimed_at=event['timestamp'] if event else now,
                                           provenance_status=gate_report['provenance_status'])

@@ -125,6 +125,10 @@ class ScreenBridgeTests(unittest.TestCase):
         self.assertEqual((result['baseline_frame_id'], result['frame_id']), (1, 2))
         self.assertEqual(len(result['status']['gate_evaluation']['gates']), 28)
         self.assertTrue(all(g['status'] == 'UNKNOWN' for g in result['status']['gate_evaluation']['gates']))
+        gate = next(g for g in result['status']['gate_evaluation']['gates'] if g['id'] == 'FINAL_RESCAN')
+        self.assertEqual((gate['evidence_source'], gate['source_frame_id']), ('SCREEN', 2))
+        self.assertEqual(gate['provenance']['status'], 'CLIENT_CLAIM')
+        self.assertIsNone(next(g for g in self.s.status(self.now + 1)['gate_evaluation']['gates'] if g['id'] == 'FINAL_RESCAN')['provenance'])
         self.assertEqual(result['status']['signal'], 'WAIT')
         with self.assertRaises(ValueError):
             self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':2}, self.now + 1)

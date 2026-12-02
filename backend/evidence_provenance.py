@@ -130,7 +130,7 @@ class LiveEvidenceLedger:
                                asset, market_type, generation, revision, 'SCHEMA_CHECKED_UNVERIFIED')
             self.reason = 'CLIENT_CLAIM'
 
-    def evaluate(self, *, now, generation, revision, screen_claim=None, tracker_evidence=None, timeframe_claim=None):
+    def evaluate(self, *, now, generation, revision, screen_claim=None, tracker_evidence=None, timeframe_claim=None, rescan_frame=None):
         if type(now) not in (int, float) or not math.isfinite(now):
             raise ValueError('invalid evidence evaluation time')
         with self.lock:
@@ -169,6 +169,10 @@ class LiveEvidenceLedger:
                     'foreground': True, 'time': screen_claim['observed_at']}, screen_claim['observed_at'],
                     'UNVERIFIED', 'SCREEN', screen_claim['frame_id'])
                 if screen_claim['geometry_status'] == 'PARTIAL':
+                    if type(rescan_frame) is int and rescan_frame == screen_claim['frame_id']:
+                        # A diagnostic frame is not an analysis, a candle or an OCR recheck.
+                        evidence['FINAL_RESCAN'] = Evidence({'rescan_frame':rescan_frame, 'time':screen_claim['observed_at']},
+                            screen_claim['observed_at'], 'UNVERIFIED', 'SCREEN', rescan_frame)
                     if type(timeframe_claim) is int and timeframe_claim in (60, 180, 300, 900, 1800, 3600):
                         # An OCR claim supplies no independent expected timeframe.
                         evidence['TIMEFRAME_VERIFIED'] = Evidence({'observed_seconds':timeframe_claim},
@@ -183,7 +187,7 @@ class LiveEvidenceLedger:
                         evidence['CANDLE_INTEGRITY'] = tracker_evidence
             report = evaluate_gates(evidence, now, {'max_evidence_age_seconds': self.ttl, 'max_age_seconds': 6})
             for gate in report['gates']:
-                is_screen = screen_claim is not None and gate['id'] in evidence and gate['id'] in ('SCREEN_CURRENT', 'EXTRACTION_QUALITY', 'CANDLE_INTEGRITY', 'TIMEFRAME_VERIFIED')
+                is_screen = screen_claim is not None and gate['id'] in evidence and gate['id'] in ('SCREEN_CURRENT', 'EXTRACTION_QUALITY', 'CANDLE_INTEGRITY', 'TIMEFRAME_VERIFIED', 'FINAL_RESCAN')
                 gate_provenance = dict(provenance) if provenance is not None and gate['id'] in evidence and not is_screen else None
                 gate['provenance'] = ({'status':'CLIENT_CLAIM', 'source_identity':'LOCAL_CLIENT_UNVERIFIED',
                     'source_type':'SCREEN_DIAGNOSTIC_CLAIM', 'verification_method':'SCHEMA_ONLY_NO_SOURCE_VERIFICATION',
