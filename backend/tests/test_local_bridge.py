@@ -254,11 +254,29 @@ class TlsIntegrationTests(unittest.TestCase):
         self.assertEqual(result['detection']['status'], 'UNVERIFIED')
         self.assertEqual(result['signal'], 'WAIT')
         self.assertEqual(result['price']['status'], 'UNAVAILABLE')
+        gates = result['gate_evaluation']
+        self.assertEqual(gates['decision'], 'WAIT')
+        self.assertEqual(len(gates['gates']), 28)
+        self.assertEqual(len(gates['blocking_gates']), 28)
+        self.assertTrue(all(g['status'] == 'UNKNOWN' for g in gates['gates']))
+        self.assertEqual(next(g for g in gates['gates'] if g['id'] == 'PAIR_VERIFIED')['evidence_source'], 'ACCESSIBILITY')
         with self.server.state.lock:
             self.server.state.event['timestamp'] = time.time() - TTL - 1
         _, _, stale = self.raw_call('GET', '/api/dashboard/status', headers={'Cookie': cookie})
         self.assertEqual(json.loads(stale)['status']['detection']['status'], 'STALE')
         self.assertEqual(json.loads(stale)['status']['detection']['asset'], '')
+
+    def test_client_cannot_supply_verified_gate_evidence(self):
+        data = event()
+        data.update(quality='VERIFIED', gate_evaluation={'decision':'CALL'}, source_quality='VERIFIED',
+                    final_rescan='PASS', engine='REAL')
+        code, body = self.call('POST', '/api/detection/event', data)
+        self.assertEqual(code, 200)
+        status = body['status']
+        self.assertEqual(status['signal'], 'WAIT')
+        self.assertEqual(status['gate_evaluation']['decision'], 'WAIT')
+        self.assertTrue(all(g['status'] == 'UNKNOWN' for g in status['gate_evaluation']['gates']))
+        self.assertEqual(len(status['gate_evaluation']['blocking_gates']), 28)
 
     def test_historical_replay_is_authenticated_and_cannot_activate_signal(self):
         path = '/api/dashboard/candle-replay'

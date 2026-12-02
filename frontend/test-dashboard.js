@@ -21,13 +21,14 @@ const vm = require('node:vm');
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const observation = {detection: {asset: 'EUR/USD', market_type: 'NORMAL', status: 'UNVERIFIED', observed_at: '2026-01-01T00:00:00Z'},
     scanner: {status: 'HEADER_OBSERVED_UNVERIFIED'}, reason: 'NO VERIFIED BROKER PRICE OR LIVE FEED', signal: 'CALL'};
-  next = response(observation);
+  next = response({...observation, gate_evaluation:{decision:'WAIT', blocking_gates:['TARGET_APP_CHART', 'FINAL_RESCAN']}});
   vm.runInNewContext(fs.readFileSync(__dirname + '/dashboard.js', 'utf8'), ctx);
   await tick();
   assert.equal(elements.pair.textContent, 'EUR/USD');
   assert.equal(elements.detection.textContent, 'UNVERIFIED');
   assert.equal(elements.scanner.textContent, 'HEADER OBSERVED UNVERIFIED');
   assert.equal(elements.signal.textContent, 'WAIT'); // Reject even a malformed CALL from the server.
+  assert.match(elements.reason.textContent, /2 critical gates blocking \(evidence check only\)/);
 
   next = response({detection: {asset: 'EUR/USD', market_type: 'NORMAL', status: 'STALE'}, reason: 'STALE'});
   interval(); await tick();

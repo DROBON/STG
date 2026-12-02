@@ -50,7 +50,11 @@
       el('observed').textContent = recognized && typeof detection.observed_at === 'string' ? detection.observed_at : '—';
       // This UI deliberately never renders an actionable signal or unverified price.
       el('signal').textContent = 'WAIT';
-      el('reason').textContent = typeof status.reason === 'string' ? status.reason.slice(0, 120) : 'No verified price';
+      const reason = typeof status.reason === 'string' ? status.reason.slice(0, 120) : 'No verified price';
+      const gateReport = status.gate_evaluation;
+      const gateCount = gateReport && gateReport.decision === 'WAIT' && Array.isArray(gateReport.blocking_gates) && gateReport.blocking_gates.length <= 28
+        ? gateReport.blocking_gates.length : null;
+      el('reason').textContent = reason + (gateCount === null ? '' : ` · ${gateCount} critical gates blocking (evidence check only)`);
       el('updated').textContent = new Date().toLocaleTimeString();
     } catch (_) {
       if (!document.hidden && generation === visibilityGeneration) clearStatus('Bridge unavailable. Previous market has been cleared.');

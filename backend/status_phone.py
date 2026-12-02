@@ -20,7 +20,10 @@ def main():
         try:
             conn.request('GET', '/api/status', headers={'X-Local-Token': token})
             response = conn.getresponse()
-            data = json.loads(response.read(8192))
+            body = response.read(65537)
+            if len(body) > 65536:
+                raise ValueError('status response too large')
+            data = json.loads(body)
             if response.status != 200:
                 raise RuntimeError('server rejected the status request')
         finally:

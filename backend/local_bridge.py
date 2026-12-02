@@ -22,6 +22,11 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+if __package__:
+    from .gate_evaluation import Evidence, evaluate_gates
+else:
+    from gate_evaluation import Evidence, evaluate_gates
+
 PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
 MAX_BODY = 2048
 TTL = 15
@@ -135,7 +140,14 @@ class State:
         kind = event['market_type'] if fresh else 'UNKNOWN'
         reason = ('OTC SIGNALS DISABLED — MARKET UNVERIFIED' if kind == 'OTC' else
                   'NO VERIFIED BROKER PRICE OR LIVE FEED' if asset else 'MARKET UNKNOWN OR STALE')
-        return {'state': 'WAIT', 'signal': 'WAIT', 'reason': reason,
+        # Only server-constructed, explicitly unverified accessibility observations enter this path.
+        # The public event cannot supply provenance, policy, gate results or VERIFIED evidence.
+        evidence = {}
+        if fresh and asset:
+            evidence['PAIR_VERIFIED'] = Evidence({'observed_pair': asset}, event['timestamp'], 'UNVERIFIED', 'ACCESSIBILITY')
+            evidence['MARKET_CLASSIFICATION'] = Evidence({'header_type': kind}, event['timestamp'], 'UNVERIFIED', 'ACCESSIBILITY')
+        gate_report = evaluate_gates(evidence, now, {'max_evidence_age_seconds': TTL})
+        return {'state': 'WAIT', 'signal': 'WAIT', 'reason': reason, 'gate_evaluation': gate_report,
                 'generation': self.generation,
                 'detection': {'asset': asset, 'market_type': kind,
                               'observed_at': dt.datetime.fromtimestamp(event['timestamp'], dt.timezone.utc).isoformat() if fresh and asset else None,

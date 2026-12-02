@@ -61,7 +61,8 @@ object BackendBridge {
                 conn.setRequestProperty("X-Local-Token", token)
                 conn.outputStream.use { it.write(item.json.toString().toByteArray(Charsets.UTF_8)) }
                 if (conn.responseCode !in 200..299) error("Bridge error")
-                val response = conn.inputStream.bufferedReader().use { it.readText() }
+                if (conn.contentLengthLong > BoundedResponse.MAX_BYTES) error("Bridge response too large")
+                val response = conn.inputStream.use { BoundedResponse.readUtf8(it) }
                 val state = JSONObject(response).optJSONObject("status")
                 val local = item.state.value
                 val detected = state?.optJSONObject("detection")
