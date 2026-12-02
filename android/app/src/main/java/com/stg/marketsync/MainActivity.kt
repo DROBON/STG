@@ -111,6 +111,8 @@ class MainActivity : Activity() {
             text = "Send unverified frame ID, time, candidate count and OCR/geometry status to the pinned same-phone bridge for this session. No pixels, OCR text or prices are sent."
         }
         column.addView(sendDiagnostics)
+        val numericOcr = CheckBox(this).apply { text = "Read the selected numeric label locally"; isChecked = true }
+        column.addView(numericOcr)
         val ocrArea = field("Numeric OCR crop within chart: left,top,right,bottom percent")
         val allowContextOcr = CheckBox(this).apply {
             text = "Also inspect separately selected market header and timeframe regions of the shared screen for this session. Avoid sensitive areas. Results stay on-device, unverified, and cannot enable signals."
@@ -150,7 +152,8 @@ class MainActivity : Activity() {
                     return c.map { it / 100f }.toFloatArray()
                 }
                 require(!allowContextOcr.isChecked || allowOcr.isChecked)
-                val ocrCoords = if (allowOcr.isChecked) region(ocrArea) else null
+                require(!allowOcr.isChecked || numericOcr.isChecked || allowContextOcr.isChecked)
+                val ocrCoords = if (allowOcr.isChecked && numericOcr.isChecked) region(ocrArea) else null
                 val headerCoords = if (allowContextOcr.isChecked) region(headerArea) else null
                 val timeframeCoords = if (allowContextOcr.isChecked) region(timeframeArea) else null
                 val scale = if (allowEstimate.isChecked) {

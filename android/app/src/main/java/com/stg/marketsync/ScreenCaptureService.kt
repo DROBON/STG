@@ -164,9 +164,8 @@ class ScreenCaptureService : Service() {
             ocrCrop = readCrop("ocr_crop")
             headerCrop = readCrop("header_crop")
             timeframeCrop = readCrop("timeframe_crop")
-            require((headerCrop == null && timeframeCrop == null) ||
-                (ocrCrop != null && headerCrop != null && timeframeCrop != null))
-            require(!sendTimeframe || (sendDiagnostics && headerCrop != null && timeframeCrop != null && ocrCrop != null))
+            require((headerCrop == null) == (timeframeCrop == null))
+            require(!sendTimeframe || (sendDiagnostics && headerCrop != null && timeframeCrop != null))
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealMetrics(metrics)
@@ -233,36 +232,39 @@ class ScreenCaptureService : Service() {
                         diagnosticRescan.reset()
                         pixels.fill(0)
                         main.post {
-                            publishFrame(market, rev, now, ScreenObservationState.Snapshot("BLANK_FRAME", "Uniform selected region; no OCR or candidates", observedAt, 0, currentFrameId, if (ocrCrop == null) "DISABLED" else "NOT_SAMPLED"))
+                            publishFrame(market, rev, now, ScreenObservationState.Snapshot("BLANK_FRAME", "Uniform selected region; no OCR or candidates", observedAt, 0, currentFrameId, if (ocrCrop == null && headerCrop == null) "DISABLED" else "NOT_SAMPLED"))
                         }
                         return@use
                     }
                     val health = frameHealth.observe(hash, now)
                     var ocrText = if (ocrCrop == null) "OCR disabled" else "OCR not sampled on this frame"
                     var contextText = if (headerCrop == null) "Market/timeframe OCR disabled" else "Market/timeframe OCR not sampled on this frame"
+                    var contextStatus = if (headerCrop == null) "DISABLED" else "NOT_SAMPLED"
                     var contextConflict = false
                     var timeframeClaim: Int? = null
                     var ocrResult: OcrProvider.Result? = null
                     val result = try {
                         val area = ocrCrop
-                        if (area != null && !ocrFailed && health.state != "UNCHANGED_UNVERIFIED" && (lastOcrTime == 0L || now - lastOcrTime >= 5000)) {
+                        if ((area != null || headerCrop != null) && !ocrFailed && health.state != "UNCHANGED_UNVERIFIED" && (lastOcrTime == 0L || now - lastOcrTime >= 5000)) {
                             lastOcrTime = now
-                            val ol = (area[0] * w).toInt().coerceIn(0, w - 1); val ot = (area[1] * h).toInt().coerceIn(0, h - 1)
-                            val oright = (area[2] * w).toInt().coerceIn(ol + 1, w); val ob = (area[3] * h).toInt().coerceIn(ot + 1, h)
-                            val ow = oright - ol; val oh = ob - ot
-                            if (ow > 1024 || oh > 1024 || ow.toLong() * oh > 500000) {
-                                ocrFailed = true; ocrText = "OCR_FAILED: selected region too large"
-                            } else {
-                                val cropPixels = IntArray(ow * oh)
-                                try {
-                                    for (yy in 0 until oh) System.arraycopy(pixels, (ot + yy) * w + ol, cropPixels, yy * ow, ow)
-                                    val provider = ocr ?: LocalTextOcr(applicationContext).also { ocr = it }
-                                    val read = provider.recognize(cropPixels, ow, oh, currentFrameId, observedAt)
-                                    ocrResult = read
-                                    if (read.status == "OCR_FAILED") ocrFailed = true
-                                    ocrText = if (read.text != null) "${read.status}: ${read.text} (unverified, model confidence ${read.confidence}, crop-relative box ${read.bounds})" else "${read.status}: ${read.reason}"
-                                } catch (_: Exception) { ocrFailed = true; ocrText = "OCR_UNAVAILABLE" }
-                                finally { cropPixels.fill(0) }
+                            if (area != null) {
+                                val ol = (area[0] * w).toInt().coerceIn(0, w - 1); val ot = (area[1] * h).toInt().coerceIn(0, h - 1)
+                                val oright = (area[2] * w).toInt().coerceIn(ol + 1, w); val ob = (area[3] * h).toInt().coerceIn(ot + 1, h)
+                                val ow = oright - ol; val oh = ob - ot
+                                if (ow > 1024 || oh > 1024 || ow.toLong() * oh > 500000) {
+                                    ocrFailed = true; ocrText = "OCR_FAILED: selected region too large"
+                                } else {
+                                    val cropPixels = IntArray(ow * oh)
+                                    try {
+                                        for (yy in 0 until oh) System.arraycopy(pixels, (ot + yy) * w + ol, cropPixels, yy * ow, ow)
+                                        val provider = ocr ?: LocalTextOcr(applicationContext).also { ocr = it }
+                                        val read = provider.recognize(cropPixels, ow, oh, currentFrameId, observedAt)
+                                        ocrResult = read
+                                        if (read.status == "OCR_FAILED") ocrFailed = true
+                                        ocrText = if (read.text != null) "${read.status}: ${read.text} (unverified, model confidence ${read.confidence}, crop-relative box ${read.bounds})" else "${read.status}: ${read.reason}"
+                                    } catch (_: Exception) { ocrFailed = true; ocrText = "OCR_UNAVAILABLE" }
+                                    finally { cropPixels.fill(0) }
+                                }
                             }
                             val headerRegion = headerCrop; val timeframeRegion = timeframeCrop
                             if (!ocrFailed && headerRegion != null && timeframeRegion != null) {
@@ -270,6 +272,7 @@ class ScreenCaptureService : Service() {
                                     val header = recognizeContextRegion(plane, width, height, headerRegion, "header", currentFrameId, observedAt)
                                     val timeframe = recognizeContextRegion(plane, width, height, timeframeRegion, "timeframe", currentFrameId, observedAt)
                                     if (header.status == "OCR_FAILED" || timeframe.status == "OCR_FAILED") ocrFailed = true
+                                    contextStatus = if (ocrFailed) "OCR_FAILED" else if (header.status == "OCR_ESTIMATE" && timeframe.status == "OCR_ESTIMATE") "OCR_ESTIMATE" else "OCR_UNKNOWN"
                                     contextConflict = OcrFieldParser.conflictsWithHeader(header.text, observed.pair, observed.type)
                                     val candidate = header.text?.let { MarketHeaderParser.parse(it) }
                                     if (sendTimeframe && !ocrFailed && candidate != null && candidate.pair == observed.pair && candidate.type == observed.type &&
@@ -316,7 +319,7 @@ class ScreenCaptureService : Service() {
                     val newest = result.shapes.lastOrNull()
                     val geometry = if (newest == null) "No candidate" else "Last color=${newest.direction}, range=${newest.bottom - newest.top + 1}px, body=${newest.bodyBottom - newest.bodyTop + 1}px, upper=${newest.bodyTop - newest.top}px, lower=${newest.bottom - newest.bodyBottom}px, clipped=${newest.clipped}, completion=${newest.completion}"
                     val unchanged = health.state == "UNCHANGED_UNVERIFIED"
-                    val metadataOcr = if (ocrCrop == null) "DISABLED" else if (ocrFailed) "OCR_FAILED" else ocrResult?.status ?: "NOT_SAMPLED"
+                    val metadataOcr = if (ocrFailed) "OCR_FAILED" else if (ocrCrop != null) ocrResult?.status ?: "NOT_SAMPLED" else contextStatus
                     val snapshot = if (unchanged) ScreenObservationState.Snapshot("UNCHANGED_UNVERIFIED",
                         "Sampled crop unchanged for ${health.unchangedForMs} ms; feed freshness unknown, candidates cleared. A static market is not proof of a stalled feed.", observedAt, 0, currentFrameId, metadataOcr)
                     else if (contextConflict) ScreenObservationState.Snapshot("INVALID",
