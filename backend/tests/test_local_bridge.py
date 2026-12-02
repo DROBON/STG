@@ -542,6 +542,26 @@ class TlsIntegrationTests(unittest.TestCase):
         del data['account_context']
         self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 400)
 
+    def test_early_research_https_remains_experimental_and_account_scoped(self):
+        from backend.tests.test_early_research import dataset
+        _, headers, _ = self.login()
+        auth = {'Origin':f'https://127.0.0.1:{self.server.server_port}', 'Content-Type':'application/json',
+                'Cookie':headers['Set-Cookie'].split(';', 1)[0]}
+        payload = {'csv':dataset(60), 'asset':'EUR/USD', 'market_type':'NORMAL', 'period_seconds':60,
+                   'account_context':'DEMO', 'horizon_seconds':180}
+        code, _, raw = self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)
+        self.assertEqual(code, 200)
+        result = json.loads(raw)['research']
+        self.assertEqual(result['signal'], 'BLOCK')
+        record = result['early_research']['records'][0]
+        self.assertEqual((record['account_context_claim'], record['horizon_seconds'], record['decision']), ('DEMO', 180, 'BLOCK'))
+        self.assertEqual((record['probability'], record['outcome']['classification']), (None, 'HYPOTHETICAL_ONLY'))
+        self.assertEqual(self.server.state.status()['signal'], 'WAIT')
+        payload['horizon_seconds'] = 42
+        self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)[0], 400)
+        payload['horizon_seconds'] = 60; payload['market_type'] = 'OTC'
+        self.assertEqual(self.raw_call('POST', '/api/dashboard/market-research', json.dumps(payload), auth)[0], 400)
+
     def test_walk_forward_research_over_https_cannot_change_live_wait(self):
         from datetime import datetime, timedelta, timezone
         origin = f'https://127.0.0.1:{self.server.server_port}'

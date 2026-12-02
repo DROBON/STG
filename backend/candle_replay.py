@@ -16,6 +16,8 @@ def main():
     p.add_argument('--market-type', choices=('NORMAL',), required=True)
     p.add_argument('--account-context', choices=('DEMO', 'REAL'), required=True, help='unverified user account-context claim')
     p.add_argument('--period-seconds', type=int, required=True)
+    p.add_argument('--horizon-seconds', type=int, choices=(60, 180, 300, 900, 1800), default=300,
+                   help='hypothetical research horizon, not a live prediction')
     p.add_argument('--as-of', required=True, help='timezone-aware replay cutoff')
     p.add_argument('--dual-market-research', action='store_true', help='use unverified NORMAL research (legacy flag); signals remain BLOCK')
     args = p.parse_args()
@@ -29,7 +31,8 @@ def main():
                 from .dual_market_research import analyze_research_csv
             else:
                 from dual_market_research import analyze_research_csv
-            report = analyze_research_csv(raw.decode('utf-8-sig'), args.asset, args.market_type, args.period_seconds, args.as_of, account_context=args.account_context)
+            report = analyze_research_csv(raw.decode('utf-8-sig'), args.asset, args.market_type, args.period_seconds, args.as_of,
+                                          account_context=args.account_context, horizon_seconds=args.horizon_seconds)
         else:
             report = analyze_csv(raw.decode('utf-8-sig'), args.asset, args.market_type, args.period_seconds, args.as_of, account_context=args.account_context)
     except (OSError, UnicodeError, ValueError) as exc:

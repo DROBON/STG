@@ -169,7 +169,7 @@ def candle_walk_forward(cycles, period, train_size=30, test_size=10, min_trainin
             'limitations': 'Unverified imported bars and market claims; hypothetical outcomes only. Next-open fill assumes zero latency, spread, fees, slippage and payout. No broker, trade, live signal, accuracy guarantee or profitability claim.'}
 
 
-def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, account_context=None):
+def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, account_context=None, horizon_seconds=300):
     if market_type == 'NORMAL':
         engine = RealMarketResearch()
     elif market_type == 'OTC':
@@ -204,4 +204,12 @@ def analyze_research_csv(csv_text, asset, market_type, period, as_of=None, *, ac
                        'candle_walk_forward': candle_walk_forward(report['cycles'], period),
                        'input_utf8_sha256': hashlib.sha256(csv_text.encode('utf-8')).hexdigest(),
                        'limitations': 'User-supplied market/source claims are unverified; isolated import, no real/OTC equivalence, verified outcomes, live signals or profitability evidence.'})
+        if account_context is not None:
+            if __package__:
+                from .early_research import historical_hypotheses
+            else:
+                from early_research import historical_hypotheses
+            report['early_research'] = historical_hypotheses(report['cycles'], asset=asset, account_context=account_context,
+                                                             period=period, input_digest=report['input_utf8_sha256'],
+                                                             horizon_seconds=horizon_seconds)
         return report

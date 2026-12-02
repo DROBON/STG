@@ -12,7 +12,7 @@ const vm = require('node:vm');
   const account = {value:'DEMO', addEventListener: (_, fn) => { account.change = fn; }};
   const input = value => ({value, addEventListener:(_, fn) => {}});
   const elements = {'replay-account':account, 'replay-form':form, 'replay-status':status, 'replay-cycles':list, 'replay-market':market,
-    'replay-asset':input('EUR/USD'), 'replay-period':input('60'), 'replay-file':{files:[file], addEventListener:()=>{}}};
+    'replay-asset':input('EUR/USD'), 'replay-period':input('60'), 'replay-horizon':input('300'), 'replay-file':{files:[file], addEventListener:()=>{}}};
   const handlers = {};
   const document = {hidden:false, getElementById:id => elements[id], createElement:() => ({textContent:''}),
     addEventListener:(name, cb) => {handlers[name] = cb;}};
@@ -40,6 +40,16 @@ const vm = require('node:vm');
   assert.match(status.textContent, /Research partitions 1; experimental candle-only walk-forward folds 1/);
   assert.match(status.textContent, /Hypothetical outcomes on unverified data/);
   assert.match(status.textContent, /Research outcome history could not be saved/);
+  next = {ok:true, json:async()=>({research:{signal:'BLOCK', source_status:'UNVERIFIED_IMPORT', market_type_claim:'NORMAL',
+    asset_claim:'EUR/USD', timeframe_seconds:60, account_context:'DEMO', account_verification:'USER_CLAIM_UNVERIFIED',
+    engine_id:'REAL_RESEARCH', counts:{ANALYZED:1,MISSED:0,INCOMPLETE:0,INVALID:0}, cycles:[],
+    early_research:{status:'EXPERIMENTAL_UNVERIFIED', probability:null, records:[{decision:'BLOCK', account_context_claim:'DEMO',
+      market_type_claim:'NORMAL', asset_claim:'EUR/USD', period_seconds:60, horizon_seconds:300,
+      prediction_at:'2026-01-01T00:00:00Z', probability:null, classification:'HYPOTHETICAL_UNVERIFIED_IMPORT',
+      calibration_status:'INSUFFICIENT_VALIDATION', category:'Early Bullish', outcome:{classification:'HYPOTHETICAL_ONLY', result:'UNKNOWN'}}]}}})};
+  form.submit({preventDefault(){}}); await tick();
+  assert.match(list.children[0].textContent, /OFFLINE HYPOTHETICAL/);
+  assert.match(list.children[0].textContent, /NOT a live warning/);
   account.value = 'REAL'; account.change();
   assert.equal(list.children.length, 0);
   form.submit({preventDefault(){}}); await tick();

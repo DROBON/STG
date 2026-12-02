@@ -598,7 +598,8 @@ class Handler(BaseHTTPRequestHandler):
             if len(self.headers.get_all('Content-Type', [])) != 1 or self.headers.get_content_type() != 'application/json':
                 raise ValueError('invalid request')
             request = json.loads(self.bounded_body(128000).decode('utf-8'), object_pairs_hook=unique_json_object)
-            if (not isinstance(request, dict) or set(request) != {'csv', 'asset', 'market_type', 'period_seconds', 'account_context'} or
+            required = {'csv', 'asset', 'market_type', 'period_seconds', 'account_context'}
+            if (not isinstance(request, dict) or not required <= set(request) <= required | ({'horizon_seconds'} if dual_market else set()) or
                     request['account_context'] not in ('DEMO', 'REAL') or request['market_type'] != 'NORMAL'):
                 raise ValueError('invalid account context or unsupported market')
             if dual_market:
@@ -606,7 +607,8 @@ class Handler(BaseHTTPRequestHandler):
                     from .dual_market_research import analyze_research_csv
                 else:
                     from dual_market_research import analyze_research_csv
-                result = analyze_research_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'], account_context=request['account_context'])
+                result = analyze_research_csv(request['csv'], request['asset'], request['market_type'], request['period_seconds'],
+                                              account_context=request['account_context'], horizon_seconds=request.get('horizon_seconds', 300))
             else:
                 if __package__:
                     from .candle_intelligence import analyze_csv

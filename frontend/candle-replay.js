@@ -6,7 +6,7 @@
   let requestVersion = 0;
   let controller = null;
   function clear(message) { list.replaceChildren(); status.textContent = message; }
-  for (const id of ['replay-market', 'replay-account', 'replay-asset', 'replay-period', 'replay-file']) document.getElementById(id).addEventListener('change', () => {
+  for (const id of ['replay-market', 'replay-account', 'replay-asset', 'replay-period', 'replay-horizon', 'replay-file']) document.getElementById(id).addEventListener('change', () => {
     requestVersion++;
     if (controller) controller.abort();
     clear('Account or market claim changed; prior import cleared.');
@@ -30,15 +30,16 @@
       const file = document.getElementById('replay-file').files[0];
       const asset = document.getElementById('replay-asset').value.trim();
       const period = Number(document.getElementById('replay-period').value);
+      const horizon = Number(document.getElementById('replay-horizon').value);
       const market = document.getElementById('replay-market').value;
       const account = document.getElementById('replay-account').value;
       if (market !== 'NORMAL' || !['DEMO', 'REAL'].includes(account) || !file || file.size > 100000 ||
           !['EUR/USD','GBP/USD','USD/JPY','AUD/USD','USD/CAD','USD/CHF','NZD/USD','EUR/JPY'].includes(asset) ||
-          ![60,180,300,900,1800,3600,14400].includes(period)) throw new Error('invalid input');
+          ![60,180,300,900,1800,3600,14400].includes(period) || ![60,180,300,900,1800].includes(horizon)) throw new Error('invalid input');
       const csv = await file.text();
       if (document.hidden || version !== requestVersion) return;
       const response = await fetch('/api/dashboard/market-research', {method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: current.signal,
-        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({csv, asset, market_type: market, period_seconds: period, account_context:account})});
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify({csv, asset, market_type: market, period_seconds: period, account_context:account, horizon_seconds:horizon})});
       if (!response.ok) throw new Error('replay unavailable');
       const data = (await response.json()).research;
       if (document.hidden || version !== requestVersion) return;
@@ -67,6 +68,25 @@
             ` · EMA 9/20/50/200 ${fmt(technical.ema_9)}/${fmt(technical.ema_20)}/${fmt(technical.ema_50)}/${fmt(technical.ema_200)} · RSI ${fmt(technical.rsi_14)} · ATR ${fmt(technical.atr_14_wilder)} · ADX ${fmt(technical.adx_14_wilder)}` : '') +
           (names ? ` · unconfirmed: ${names}` : '') + (gates ? ` · research gates: ${gates}` : '');
         list.append(line);
+      }
+      const early = data.early_research;
+      if (early && early.status === 'EXPERIMENTAL_UNVERIFIED' && early.probability === null && Array.isArray(early.records)) {
+        for (const item of early.records.slice(0, 100)) {
+          if (!item || item.decision !== 'BLOCK' || item.account_context_claim !== account || item.market_type_claim !== 'NORMAL' ||
+              item.asset_claim !== asset || item.period_seconds !== period || item.horizon_seconds !== horizon ||
+              typeof item.prediction_at !== 'string' || item.prediction_at.length > 40 || item.probability !== null ||
+              item.classification !== 'HYPOTHETICAL_UNVERIFIED_IMPORT' || item.calibration_status !== 'INSUFFICIENT_VALIDATION' ||
+              !['Early Bullish','Early Bearish'].includes(item.category) || !item.outcome ||
+              item.outcome.classification !== 'HYPOTHETICAL_ONLY' || !['CORRECT','INCORRECT','DRAW','UNKNOWN'].includes(item.outcome.result)) continue;
+          const row = document.createElement('li');
+          row.textContent = `OFFLINE HYPOTHETICAL · ${item.category} · ${String(item.prediction_at).slice(0,40)} · ${item.horizon_seconds}s · ${item.outcome.result} · NOT a live warning, broker outcome or probability`;
+          list.append(row);
+        }
+      }
+      if (early && early.status === 'DISABLED_TIMEFRAME_MAPPING') {
+        const row = document.createElement('li');
+        row.textContent = 'Hypothetical horizon disabled: it must be a whole number of input candles.';
+        list.append(row);
       }
       const wf = data.walk_forward_research;
       const foldCount = wf && wf.status === 'PARTITION_ONLY' && Array.isArray(wf.folds) ? Math.min(wf.folds.length, 200) : 0;

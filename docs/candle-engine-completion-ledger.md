@@ -10,7 +10,7 @@ The personal dashboard/CLI now rejects OTC and requires an explicit Demo/Real **
 | Real-only enforcement | PARTIAL | Dashboard and CLI reject OTC, backend rejects OTC screen leases, Android rejects OTC pixels; direct legacy library OTC research remains and account/market identity is unverified. |
 | Technical analysis | PARTIAL | NORMAL-claim historical replay computes bounded causal EMA 9/20/50/200, RSI, MACD, ATR, ADX, Bollinger with warmups; no verified live inputs or confirmed setup. |
 | Manual news/risk | PARTIAL | In-memory manual CSV/position and limit preview, requires explicit account and NORMAL candidate; news coverage always UNKNOWN, no real-account outcome tracking, session limits or trusted event source. |
-| Early prediction | NOT_IMPLEMENTED | No working prediction lifecycle, forward outcomes or calibration; experimental walk-forward remains unverified hypothetical research. |
+| Early prediction | PARTIAL | Offline-only unverified multi-group bullish/bearish hypothetical warnings with prefix-stable IDs, duplicate suppression, experimental horizon mapping and hypothetical/unknown close-to-close outcomes. Never a live warning, verified account outcome or calibrated probability; other categories, persistent forward lifecycle, production qualification and independent validation remain absent. |
 | Confirmed setup, K3, checker | PARTIAL | 28 existing gates and diagnostic ticket are WAIT-only; no trusted source, final acquisition, directional publication or real outcome issuer. |
 
 ## Earlier QxBroker/dual-market upgrade (historical research, superseded product scope)
