@@ -827,7 +827,32 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {'error':'multi-timeframe history unavailable'}); return
         self.reply(200, {'enabled':history is not None, 'snapshots':rows, 'disagreements':episodes})
 
-    def candle_replay(self, dual_market=False):
+    def import_preview(self):
+        """Strict, response-only import preview; never saves or touches live state."""
+        if not self.valid_origin() or not self.server.session_valid(self.current_session()):
+            self.reply(403, {'error':'session and same origin required'}); return
+        try:
+            if len(self.headers.get_all('Content-Type', [])) != 1 or self.headers.get_content_type() != 'application/json':
+                raise ValueError('invalid request')
+            request = json.loads(self.bounded_body(140000).decode('utf-8'), object_pairs_hook=unique_json_object)
+            if not isinstance(request, dict) or set(request) != {'csv_base64','asset','market_type','period_seconds','account_context'} or not isinstance(request['csv_base64'], str):
+                raise ValueError('invalid request')
+            import base64, binascii
+            try:
+                raw = base64.b64decode(request['csv_base64'], validate=True)
+            except (ValueError, binascii.Error):
+                raise ValueError('invalid base64')
+            if __package__:
+                from .candle_adapters import LocalCsvAdapter, MarketScope
+            else:
+                from candle_adapters import LocalCsvAdapter, MarketScope
+            scope = MarketScope(request['asset'], request['market_type'], request['period_seconds'], request['account_context'])
+            batch = LocalCsvAdapter(raw).fetch(scope, now=dt.datetime.now(dt.timezone.utc))
+        except (ValueError, TypeError, UnicodeError, OverflowError, csv.Error, RecursionError):
+            self.reply(400, {'error':'Invalid import preview request.'}); return
+        self.reply(200, {'preview':batch.preview()})
+
+    def candle_replay(self, dual_market=False, strict_import=False):
         # Imported offline data never modifies live state, history or signals.
         if not self.valid_origin() or not self.server.session_valid(self.current_session()):
             self.reply(403, {'error': 'session and same origin required'}); return
@@ -839,6 +864,26 @@ class Handler(BaseHTTPRequestHandler):
             if (not isinstance(request, dict) or not required <= set(request) <= required | ({'horizon_seconds', 'context_csv', 'context_period_seconds'} if dual_market else set()) or
                     request['account_context'] not in ('DEMO', 'REAL') or request['market_type'] != 'NORMAL'):
                 raise ValueError('invalid account context or unsupported market')
+            strict_previews = None
+            if strict_import:
+                if __package__:
+                    from .candle_adapters import LocalCsvAdapter, MarketScope, EvidenceState
+                else:
+                    from candle_adapters import LocalCsvAdapter, MarketScope, EvidenceState
+                if not isinstance(request['csv'], str) or ('context_csv' in request and not isinstance(request['context_csv'], str)):
+                    raise ValueError('CSV text required')
+                scope = MarketScope(request['asset'], request['market_type'], request['period_seconds'], request['account_context'])
+                batches = [LocalCsvAdapter(request['csv'].encode('utf-8')).fetch(scope, now=dt.datetime.now(dt.timezone.utc))]
+                if 'context_csv' in request:
+                    context_scope = MarketScope(request['asset'], request['market_type'], request.get('context_period_seconds'), request['account_context'])
+                    batches.append(LocalCsvAdapter(request['context_csv'].encode('utf-8')).fetch(context_scope, now=dt.datetime.now(dt.timezone.utc)))
+                if any(batch.state != EvidenceState.VALIDATED for batch in batches):
+                    self.reply(422, {'error':'Strict import rejected.', 'previews':[batch.preview() for batch in batches]}); return
+                strict_previews = [batch.preview() for batch in batches]
+                # Existing replay expects a bare header; preserve original-byte hash above.
+                request['csv'] = request['csv'].removeprefix('\ufeff')
+                if 'context_csv' in request:
+                    request['context_csv'] = request['context_csv'].removeprefix('\ufeff')
             if dual_market:
                 if __package__:
                     from .dual_market_research import analyze_research_csv
@@ -859,6 +904,8 @@ class Handler(BaseHTTPRequestHandler):
         # User-selected account is a claim, not broker-verified identity.
         result['account_context'] = request['account_context']
         result['account_verification'] = 'USER_CLAIM_UNVERIFIED'
+        if strict_previews is not None:
+            result['strict_import_previews'] = strict_previews
         if dual_market:
             zone_history = self.server.zone_history
             result['zone_history_status'] = 'DISABLED'
@@ -940,8 +987,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/api/dashboard/risk-preview':
             self.risk_preview(); return
+        if path == '/api/dashboard/import-preview':
+            self.import_preview(); return
         if path == '/api/dashboard/candle-replay':
             self.candle_replay(); return
+        if path == '/api/dashboard/strict-market-research':
+            self.candle_replay(dual_market=True, strict_import=True); return
         if path == '/api/dashboard/market-research':
             self.candle_replay(dual_market=True); return
         if path in ('/dashboard/login', '/dashboard/logout'):

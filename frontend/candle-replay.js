@@ -18,6 +18,40 @@
       clear('Replay cleared while in background. Imported file is not stored.');
     }
   });
+  const previewButton = document.getElementById('replay-preview');
+  if (previewButton) previewButton.addEventListener('click', async () => {
+    if (controller) controller.abort();
+    const version = ++requestVersion;
+    const current = new AbortController(); controller = current;
+    const timer = setTimeout(() => current.abort(), 10000);
+    clear('Validating historical CSV locally…');
+    try {
+      const file = document.getElementById('replay-file').files[0];
+      const asset = document.getElementById('replay-asset').value;
+      const market = document.getElementById('replay-market').value;
+      const account = document.getElementById('replay-account').value;
+      const period = Number(document.getElementById('replay-period').value);
+      if (!file || file.size > 100000 || market !== 'NORMAL' || !['DEMO','REAL'].includes(account)) throw new Error('invalid input');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
+      const response = await fetch('/api/dashboard/import-preview', {method:'POST', credentials:'same-origin', cache:'no-store', signal:current.signal,
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({csv_base64:btoa(binary), asset, market_type:market, period_seconds:period, account_context:account})});
+      if (!response.ok) throw new Error('preview unavailable');
+      const p = (await response.json()).preview;
+      if (document.hidden || version !== requestVersion) return;
+      if (!p || p.provider_id !== 'local-csv-v1' || p.source_kind !== 'USER_CSV_UNVERIFIED' || p.eligibility !== 'BLOCKED' || p.decision !== 'BLOCK' ||
+          !p.scope || p.scope.asset !== asset || p.scope.market_type !== market || p.scope.period_seconds !== period || p.scope.account_context_claim !== account ||
+          !['VALIDATED','REJECTED'].includes(p.state) || !Array.isArray(p.issues) || typeof p.source_reference !== 'string') throw new Error('invalid preview');
+      status.textContent = `CSV ${p.state} · ${p.candle_count} rows · ${p.source_reference} · ${p.first_start || 'no start'} to ${p.last_start || 'no end'}. Historical import only; account, closure, permission and broker identity unverified. Live signal BLOCKED. Preview does not store the file.`;
+      for (const issue of p.issues) {
+        const item = document.createElement('li');
+        item.textContent = `Row ${Number.isInteger(issue.row) ? issue.row : 'file'}: ${issue.code}`;
+        list.append(item);
+      }
+    } catch (_) {
+      if (!document.hidden && version === requestVersion) clear('Preview failed. Check file, scope and connection; live signal remains WAIT.');
+    } finally { clearTimeout(timer); if (controller === current) controller = null; }
+  });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (controller) controller.abort();
@@ -36,18 +70,32 @@
       if (market !== 'NORMAL' || !['DEMO', 'REAL'].includes(account) || !file || file.size > 100000 ||
           !['EUR/USD','GBP/USD','USD/JPY','AUD/USD','USD/CAD','USD/CHF','NZD/USD','EUR/JPY'].includes(asset) ||
           ![60,180,300,900,1800,3600,14400].includes(period) || ![60,180,300,900,1800].includes(horizon)) throw new Error('invalid input');
-      const csv = await file.text();
+      // Fatal UTF-8 decoding prevents replacement characters from changing source bytes.
+      const csv = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer());
       const contextFile = document.getElementById('replay-context-file').files[0];
       const contextPeriod = Number(document.getElementById('replay-context-period').value);
       const request = {csv, asset, market_type:market, period_seconds:period, account_context:account, horizon_seconds:horizon};
       if (contextFile) {
         if (contextFile.size > 100000 || contextPeriod === period || ![60,180,300,900,1800,3600,14400].includes(contextPeriod)) throw new Error('invalid context');
-        request.context_csv = await contextFile.text();
+        request.context_csv = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(await contextFile.arrayBuffer());
         request.context_period_seconds = contextPeriod;
       }
       if (document.hidden || version !== requestVersion) return;
-      const response = await fetch('/api/dashboard/market-research', {method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: current.signal,
+      const response = await fetch('/api/dashboard/strict-market-research', {method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: current.signal,
         headers: {'Content-Type': 'application/json'}, body: JSON.stringify(request)});
+      if (response.status === 422) {
+        const rejected = await response.json();
+        if (document.hidden || version !== requestVersion) return;
+        clear('Strict import rejected; no replay or live signal. See row issues below.');
+        for (const [index, preview] of (Array.isArray(rejected.previews) ? rejected.previews : []).entries()) {
+          for (const issue of (Array.isArray(preview.issues) ? preview.issues : [])) {
+            const item = document.createElement('li');
+            item.textContent = `File ${index + 1}, row ${Number.isInteger(issue.row) ? issue.row : 'file'}: ${issue.code}`;
+            list.append(item);
+          }
+        }
+        return;
+      }
       if (!response.ok) throw new Error('replay unavailable');
       const data = (await response.json()).research;
       if (document.hidden || version !== requestVersion) return;

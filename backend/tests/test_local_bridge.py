@@ -708,6 +708,48 @@ class TlsIntegrationTests(unittest.TestCase):
         del data['account_context']
         self.assertEqual(self.raw_call('POST', path, json.dumps(data), headers)[0], 400)
 
+    def test_strict_import_preview_and_replay_are_isolated(self):
+        import base64, hashlib
+        with self.server.session_lock: self.server.login_attempts.clear()
+        origin = f'https://127.0.0.1:{self.server.server_port}'
+        raw = b'\xef\xbb\xbfdatetime,open,high,low,close\n2026-01-01T00:00:00Z,1,2,0.5,1\n'
+        preview = {'csv_base64':base64.b64encode(raw).decode(), 'asset':'EUR/USD', 'market_type':'NORMAL', 'period_seconds':60, 'account_context':'DEMO'}
+        auth = {'Origin':origin, 'Content-Type':'application/json'}
+        self.assertEqual(self.raw_call('POST','/api/dashboard/import-preview',json.dumps(preview),auth)[0],403)
+        _, headers, _ = self.login(); auth['Cookie'] = headers['Set-Cookie'].split(';',1)[0]
+        self.assertEqual(self.raw_call('POST','/api/dashboard/import-preview',json.dumps(preview),{**auth,'Origin':'https://evil.example'})[0],403)
+        status, _, body = self.raw_call('POST','/api/dashboard/import-preview',json.dumps(preview),auth)
+        self.assertEqual(status,200)
+        result = json.loads(body)['preview']
+        self.assertEqual(result['source_reference'], 'sha256:' + hashlib.sha256(raw).hexdigest())
+        self.assertEqual((result['state'],result['eligibility'],result['decision']),('VALIDATED','BLOCKED','BLOCK'))
+        research = {k:v for k,v in preview.items() if k != 'csv_base64'}; research['csv'] = raw.decode('utf-8')
+        status, _, body = self.raw_call('POST','/api/dashboard/strict-market-research',json.dumps(research),auth)
+        self.assertEqual(status,200)
+        output = json.loads(body)['research']
+        self.assertEqual(output['strict_import_previews'][0]['source_reference'],result['source_reference'])
+        self.assertEqual(output['signal'],'BLOCK')
+        self.assertEqual(self.server.state.status()['signal'],'WAIT')
+        research['csv'] += '2026-01-01T00:02:00Z,1,2,.5,1\n'
+        status, _, body = self.raw_call('POST','/api/dashboard/strict-market-research',json.dumps(research),auth)
+        self.assertEqual(status,422)
+        self.assertEqual(json.loads(body)['previews'][0]['issues'][0]['code'],'MISSING_INTERVAL')
+        self.assertEqual(self.server.state.status()['signal'],'WAIT')
+        research['csv'] = raw.decode('utf-8')
+        research['context_period_seconds'] = 300
+        research['context_csv'] = 'datetime,open,high,low,close,account_context\n2026-01-01T00:00:00Z,1,2,.5,1,REAL\n'
+        status, _, body = self.raw_call('POST','/api/dashboard/strict-market-research',json.dumps(research),auth)
+        self.assertEqual(status,422)
+        self.assertEqual(json.loads(body)['previews'][1]['issues'][0]['code'],'SCOPE_MISMATCH')
+        del research['context_csv']; del research['context_period_seconds']
+        status, _, body = self.raw_call('POST','/api/dashboard/strict-market-research',json.dumps(research),auth)
+        self.assertEqual(status,200)  # no stale rejected batch reused on recovery
+        self.assertEqual(json.loads(body)['research']['signal'],'BLOCK')
+        research['csv'] = 42
+        self.assertEqual(self.raw_call('POST','/api/dashboard/strict-market-research',json.dumps(research),auth)[0],400)
+        preview['csv_base64'] = 'invalid!'
+        self.assertEqual(self.raw_call('POST','/api/dashboard/import-preview',json.dumps(preview),auth)[0],400)
+
     def test_chart_shapes_via_authenticated_replay_do_not_authorize_live_signal(self):
         from backend.tests.test_candle_intelligence import row, csv_rows
         _, headers, _ = self.login()

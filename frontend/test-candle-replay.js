@@ -7,11 +7,12 @@ const vm = require('node:vm');
   const form = {addEventListener: (_, fn) => { form.submit = fn; }};
   const status = {textContent:''};
   const list = {children:[], replaceChildren() { this.children = []; }, append(x) { this.children.push(x); }};
-  const file = {size:10, text:async () => 'datetime,open,high,low,close\n'};
+  const file = {size:10, text:async () => 'datetime,open,high,low,close\n', arrayBuffer:async () => new TextEncoder().encode('datetime,open,high,low,close\n')};
   const market = {value:'NORMAL', addEventListener: (_, fn) => { market.change = fn; }};
   const account = {value:'DEMO', addEventListener: (_, fn) => { account.change = fn; }};
   const input = value => ({value, addEventListener:(_, fn) => {}});
-  const elements = {'replay-account':account, 'replay-form':form, 'replay-status':status, 'replay-cycles':list, 'replay-market':market,
+  const previewButton = {addEventListener: (_, fn) => { previewButton.click = fn; }};
+  const elements = {'replay-preview':previewButton, 'replay-account':account, 'replay-form':form, 'replay-status':status, 'replay-cycles':list, 'replay-market':market,
     'replay-asset':input('EUR/USD'), 'replay-period':input('60'), 'replay-horizon':input('300'), 'replay-file':{files:[file], addEventListener:()=>{}},
     'replay-context-file':{files:[], addEventListener:()=>{}}, 'replay-context-period':input('300')};
   const handlers = {};
@@ -19,7 +20,7 @@ const vm = require('node:vm');
     addEventListener:(name, cb) => {handlers[name] = cb;}};
   let next = {ok:true, json:async () => ({research:{signal:'BLOCK', source_status:'UNVERIFIED_IMPORT', market_type_claim:'NORMAL', asset_claim:'EUR/USD', timeframe_seconds:60, account_context:'DEMO', account_verification:'USER_CLAIM_UNVERIFIED', engine_id:'REAL_RESEARCH', counts:{ANALYZED:1,MISSED:0,INCOMPLETE:0,INVALID:0},
     cycles:[{timestamp:'2026-01-01T00:00:00Z',cycle:'ANALYZED',reason:'MARKET_NOT_VERIFIED', microstructure:{direction:'BULLISH', body:'0.1',upper_wick:'0.2',lower_wick:'0.3'}, patterns:[{name:'<img>'}], chart_pattern_shapes:[{name:'DOUBLE_TOP_SHAPE', classification:'UNVERIFIED_HISTORICAL_SHAPE', confirmation:'UNCONFIRMED', directional_signal:false}, {name:'FORGED_DIRECTION', classification:'UNVERIFIED_HISTORICAL_SHAPE', confirmation:'UNCONFIRMED', directional_signal:true}], causal_context:{status:'AVAILABLE_UNVERIFIED', range_regime:'MIXED', zones:[{}], events:[{kind:'<event>'}]}}]}})};
-  const ctx = {document, AbortController, Number, JSON, setTimeout:() => 1, clearTimeout:() => {}, fetch:async () => next};
+  const ctx = {document, AbortController, TextDecoder, Uint8Array, btoa:s => Buffer.from(s, 'binary').toString('base64'), Number, JSON, setTimeout:() => 1, clearTimeout:() => {}, fetch:async () => next};
   const initial = next.json;
   next.json = async () => {
     const result = await initial();
@@ -36,6 +37,16 @@ const vm = require('node:vm');
   };
   vm.runInNewContext(fs.readFileSync(__dirname + '/candle-replay.js','utf8'), ctx);
   const tick = () => new Promise(resolve => setImmediate(resolve));
+  const saved = next;
+  next = {ok:true, json:async()=>({preview:{provider_id:'local-csv-v1',source_kind:'USER_CSV_UNVERIFIED',eligibility:'BLOCKED',decision:'BLOCK',state:'REJECTED',source_reference:'sha256:example',candle_count:0,scope:{asset:'EUR/USD',market_type:'NORMAL',period_seconds:60,account_context_claim:'DEMO'},issues:[{row:2,code:'<invalid>'}]}})};
+  previewButton.click(); await tick();
+  assert.match(status.textContent, /CSV REJECTED/);
+  assert.equal(list.children[0].textContent, 'Row 2: <invalid>');
+  next = {ok:false,status:422,json:async()=>({previews:[{issues:[{row:3,code:'MISSING_INTERVAL'}]}]})};
+  form.submit({preventDefault(){}}); await tick();
+  assert.match(status.textContent, /Strict import rejected/);
+  assert.match(list.children[0].textContent, /MISSING_INTERVAL/);
+  next = saved;
   form.submit({preventDefault(){}}); await tick();
   assert.match(status.textContent, /UNVERIFIED HISTORICAL IMPORT · BLOCK/);
   assert.match(list.children[0].textContent, /<img>/); // rendered only as text

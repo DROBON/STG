@@ -1,5 +1,11 @@
 # Advanced Candle Intelligence — resumable checkpoint
 
+## Trusted-data adapter sprint — OPEN
+
+Started on `arena/aeab445c-stg` at clean `9f170149eaba305293643376f02d01a1fc41801f`, matching remote. Added immutable typed candle/scope/batch evidence contracts, a deny-all future live admission policy, strict bounded all-or-nothing CSV adapter, optional unverified Twelve Data adapter wrapper, authenticated preview and strict research replay routes, and dashboard preview/strict replay. Reuses the existing offline engine and isolated optional research histories; it does not change screen research, authorize a source, install a verified candle store, connect an external feed to live decisions, or implement a genuine K3. Details, provider documentation and restrictions are in [trusted-candle-adapters.md](docs/trusted-candle-adapters.md).
+
+Local full regression: 302 Python tests, all four frontend suites, Python compile, JavaScript and shell syntax, and `git diff --check` passed. New synthetic tests exercise scope/trust forgery, byte hashing, invalid CSV, sequence/closure/freshness, failure/recovery and HTTPS authentication/isolation; they do not verify a real source, provider licensing, broker equivalence, device or performance. No provider credential or reachable provider host was available. Batch A remains OPEN; K3 not performed, CALL/PUT disabled, WAIT/BLOCK. Outstanding work includes an independently authorized source and issuer policy, verified storage/recovery, eligible live analytics and genuine candidate-bound K3; physical-device testing and independent security review also remain outstanding.
+
 ## Batch A core-engine continuation — OPEN
 
 Started clean at `c923e5db47a4d63c529d2ffb257bd89a286f2ce1` on `arena/aeab445c-stg`, matching remote. Code inspection found no independently authenticated Quotex/source, account, timeframe, market timestamp, candle identity, OHLC, closure or feed freshness; accessibility/OCR/geometry and device acquisition time are claims. The existing tracker cannot turn them into verified closed candles, and no permitted independent source or physical device was available.
