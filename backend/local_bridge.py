@@ -39,6 +39,7 @@ class State:
         self.event = None
         self.last_timestamp = 0.0
         self.generation = 0
+        self.observation_revision = 0  # Every accepted event invalidates earlier evidence, including same-market refreshes.
         self._instance = secrets.token_hex(16)  # Old jobs cannot match a replacement State.
         self.history = history
         self.history_error = False
@@ -91,6 +92,7 @@ class State:
                 self.generation += 1
             self.event = {'asset': asset, 'market_type': market_type, 'timestamp': timestamp,
                           'scan_status': scan_status, 'confidence': confidence if recognized else 0.0}
+            self.observation_revision += 1
             if changed and self.history is not None:
                 try:
                     self.history.record(timestamp, asset, market_type, now)
@@ -107,7 +109,7 @@ class State:
             detection = status['detection']
             if detection['status'] != 'UNVERIFIED':
                 return None
-            return (self._instance, self.generation, detection['asset'], detection['market_type'])
+            return (self._instance, self.generation, self.observation_revision, detection['asset'], detection['market_type'])
 
     def observation_is_current(self, observation, now=None):
         """Reject work captured before a switch or expiry, including ABA switches.
@@ -120,7 +122,7 @@ class State:
             status = self._status(now)
             detection = status['detection']
             return (observation is not None and detection['status'] == 'UNVERIFIED' and
-                    observation == (self._instance, self.generation, detection['asset'], detection['market_type']))
+                    observation == (self._instance, self.generation, self.observation_revision, detection['asset'], detection['market_type']))
 
     def status(self, now=None):
         with self.lock:

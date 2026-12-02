@@ -79,6 +79,22 @@ class StateTests(unittest.TestCase):
         self.assertFalse(state.observation_is_current(old, now + TTL + 2))
         self.assertTrue(state.observation_is_current(state.capture_observation(now + TTL + 2), now + TTL + 2))
 
+    def test_same_market_refresh_invalidates_old_observation_and_rejected_event_does_not(self):
+        state = State(); now = time.time()
+        state.update(event(when=now), now)
+        old = state.capture_observation(now)
+        state.update(event(when=now + 1), now + 1)
+        self.assertFalse(state.observation_is_current(old, now + 1))
+        latest = state.capture_observation(now + 1)
+        self.assertTrue(state.observation_is_current(latest, now + 1))
+        with self.assertRaises(ValueError):
+            state.update(event(when=now - 1), now + 1)
+        self.assertTrue(state.observation_is_current(latest, now + 1))
+        # Even a duplicate accepted observation cannot authorize old async work.
+        state.update(event(when=now + 1), now + 1)
+        self.assertFalse(state.observation_is_current(latest, now + 1))
+        self.assertEqual(state.status(now + 1)['signal'], 'WAIT')
+
     def test_observation_from_different_state_never_matches(self):
         first, second = State(), State(); now = time.time()
         first.update(event(when=now), now)

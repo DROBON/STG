@@ -25,6 +25,36 @@ class VersionedStateTest {
         assertFalse(one.setIfCurrent(old, "duplicate"))
     }
 
+    @Test fun guardedCommitCannotUseStaleOrForeignCapture() {
+        val state = VersionedState("EUR/USD")
+        val old = state.capture()
+        var published = "none"
+        state.set("GBP/USD")
+        state.set("EUR/USD")
+        assertFalse(state.ifCurrent(old) { published = it })
+        assertEquals("none", published)
+        assertFalse(VersionedState("EUR/USD").ifCurrent(state.capture()) { published = it })
+        assertTrue(state.ifCurrent(state.capture()) { published = it })
+        assertEquals("EUR/USD", published)
+    }
+
+    @Test fun guardedCommitAndMarketChangeAreSerialized() {
+        val state = VersionedState("old")
+        val capture = state.capture()
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val changed = CountDownLatch(1)
+        val commit = Thread { state.ifCurrent(capture) { entered.countDown(); release.await(2, TimeUnit.SECONDS) } }
+        commit.start()
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        val updater = Thread { state.set("new"); changed.countDown() }
+        updater.start()
+        assertFalse(changed.await(100, TimeUnit.MILLISECONDS))
+        release.countDown()
+        commit.join(2000); updater.join(2000)
+        assertFalse(commit.isAlive); assertFalse(updater.isAlive)
+        assertEquals("new", state.capture().value)
+        assertFalse(state.ifCurrent(capture) { fail("stale commit") })
+    }
+
     @Test fun delayedWorkerCannotRestoreStaleMarket() {
         val state = VersionedState("EUR/USD NORMAL")
         val captured = state.capture()

@@ -9,6 +9,12 @@ class VersionedState<T>(initial: T) {
 
     @Synchronized fun capture(): Capture<T> = Capture(identity, revision, value)
     @Synchronized fun set(next: T) { value = next; revision += 1 }
+    /** Run a short, non-blocking commit under the same lock as updates. Never do I/O here. */
+    @Synchronized fun ifCurrent(expected: Capture<T>, commit: (T) -> Unit): Boolean {
+        if (expected.owner !== identity || expected.revision != revision) return false
+        commit(value)
+        return true
+    }
     @Synchronized fun setIfCurrent(expected: Capture<T>, next: T): Boolean {
         if (expected.owner !== identity || expected.revision != revision) return false
         value = next

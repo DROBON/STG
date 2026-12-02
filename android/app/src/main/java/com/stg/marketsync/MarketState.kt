@@ -16,6 +16,9 @@ object MarketState {
         main.post { val latest = current; listeners.toList().forEach { it(latest) } }
     }
     fun capture(): VersionedState.Capture<Snapshot> = state.capture()
+    /** Only for short in-memory UI commits; never invoke listeners or do I/O under this lock. */
+    fun ifCurrent(expected: VersionedState.Capture<Snapshot>, commit: (Snapshot) -> Unit): Boolean =
+        state.ifCurrent(expected, commit)
     fun update(value: Snapshot) { state.set(value); notifyListeners() }
     fun updateIfCurrent(expected: VersionedState.Capture<Snapshot>, value: Snapshot): Boolean {
         if (!state.setIfCurrent(expected, value)) return false
