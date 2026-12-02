@@ -6,6 +6,9 @@ interface OcrProvider {
                       val text: String? = null, val confidence: Float? = null, val reason: String,
                       val bounds: List<Int>? = null)
     fun recognize(pixels: IntArray, width: Int, height: Int, frameId: Long, observedAtMs: Long): Result
+    /** Optional typed field recognizer; implementations must not return arbitrary screen text. */
+    fun recognizeField(pixels: IntArray, width: Int, height: Int, frameId: Long, observedAtMs: Long, field: String): Result =
+        Result("OCR_UNKNOWN", frameId, observedAtMs, reason = "Typed OCR unavailable")
 }
 
 /** Default when no local recognizer is installed. Does not inspect or retain pixels. */

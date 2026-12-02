@@ -21,8 +21,8 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
     private data class CaptureConfig(val crop: FloatArray, val bull: Int, val bear: Int, val allowOtc: Boolean,
-                                     val ocrCrop: FloatArray?, val scale: Array<String>?, val sendDiagnostics: Boolean,
-                                     val sendEstimate: Boolean)
+                                     val ocrCrop: FloatArray?, val headerCrop: FloatArray?, val timeframeCrop: FloatArray?,
+                                     val scale: Array<String>?, val sendDiagnostics: Boolean, val sendEstimate: Boolean)
     private var pendingCapture: CaptureConfig? = null // Never persist or reuse the Android permission result.
     private var scanView: TextView? = null
     private var compatibilityView: TextView? = null
@@ -32,12 +32,12 @@ class MainActivity : Activity() {
             val m = MarketState.current
             val c = ChartCompatibility.classify(BridgeConfig.enabled(this@MainActivity), m.detection, m.pair, m.type,
                 m.timestamp, System.currentTimeMillis(), ScreenCaptureService.active, ScreenObservationState.current.status)
-            compatibilityView?.text = "QxBroker compatibility — not independently verified\nTarget: ${c.target}\nChart: ${c.chart}\nPair: ${c.pair}\nMarket: ${c.market}\nTimeframe: ${c.timeframe}\nPrice: ${c.price}\nOCR: opt-in local numeric crop (unverified)\nREAL_ENGINE / OTC_ENGINE: NOT READY\nSignal: ${c.signal}"
+            compatibilityView?.text = "QxBroker compatibility — not independently verified\nTarget: ${c.target}\nChart: ${c.chart}\nPair: ${c.pair}\nMarket: ${c.market}\nTimeframe: ${c.timeframe}\nPrice: ${c.price}\nOCR: opt-in local selected crops (unverified)\nREAL_ENGINE / OTC_ENGINE: NOT READY\nSignal: ${c.signal}"
             statusHandler.postDelayed(this, 1000)
         }
     }
     private val scanListener: (ScreenObservationState.Snapshot) -> Unit = {
-        scanView?.text = "Screen scan: ${it.status}\n${it.detail}\nCandidates: ${it.candidates}; last frame: ${if (it.observedAt == 0L) "none" else java.time.Instant.ofEpochMilli(it.observedAt)}\nMarket, timeframe and price: UNKNOWN. Signal: WAIT."
+        scanView?.text = "Screen scan: ${it.status}\n${it.detail}\nCandidates: ${it.candidates}; last frame: ${if (it.observedAt == 0L) "none" else java.time.Instant.ofEpochMilli(it.observedAt)}\nVerified market, timeframe and price: UNKNOWN. Signal: WAIT."
     }
     override fun onStart() { super.onStart(); ScreenObservationState.subscribe(scanListener); statusHandler.post(refreshCompatibility) }
     override fun onStop() { statusHandler.removeCallbacks(refreshCompatibility); ScreenObservationState.unsubscribe(scanListener); super.onStop() }
@@ -53,7 +53,8 @@ class MainActivity : Activity() {
             startForegroundService(Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.START)
                 .putExtra("result", resultCode).putExtra("data", data).putExtra("crop", config.crop)
                 .putExtra("bull", config.bull).putExtra("bear", config.bear).putExtra("allow_otc", config.allowOtc)
-                .putExtra("ocr_crop", config.ocrCrop).putExtra("scale", config.scale)
+                .putExtra("ocr_crop", config.ocrCrop).putExtra("header_crop", config.headerCrop)
+                .putExtra("timeframe_crop", config.timeframeCrop).putExtra("scale", config.scale)
                 .putExtra("send_diagnostics", config.sendDiagnostics).putExtra("send_estimate", config.sendEstimate))
         } catch (_: RuntimeException) { ScreenObservationState.set(ScreenObservationState.Snapshot("INTERRUPTED", "Cannot start capture service; request permission again")) }
     }
@@ -108,7 +109,13 @@ class MainActivity : Activity() {
             text = "Send unverified frame ID, time, candidate count and OCR/geometry status to the pinned same-phone bridge for this session. No pixels, OCR text or prices are sent."
         }
         column.addView(sendDiagnostics)
-        val ocrArea = field("OCR crop within chart: left,top,right,bottom percent")
+        val ocrArea = field("Numeric OCR crop within chart: left,top,right,bottom percent")
+        val allowContextOcr = CheckBox(this).apply {
+            text = "Also inspect separately selected market header and timeframe regions inside the chart crop for this session. Results stay on-device, unverified, and cannot enable signals."
+        }
+        column.addView(allowContextOcr)
+        val headerArea = field("Header OCR region within chart: left,top,right,bottom percent")
+        val timeframeArea = field("Timeframe OCR region within chart: left,top,right,bottom percent")
         column.addView(TextView(this).apply { text = "Optional one-frame screen-estimated OHLC: supply two manually read prices and their vertical positions inside the chart crop. Linear-scale assumption, colors and coordinates are unverified; zoom/scroll/price scaling can invalidate them immediately. No timestamp, closed-candle proof or trading use. Values stay on the device unless separately opted in below for the pinned same-phone bridge." })
         val allowEstimate = CheckBox(this).apply { text = "Enable a single unverified pixel price estimate for this session" }
         column.addView(allowEstimate)
@@ -131,11 +138,15 @@ class MainActivity : Activity() {
                 require(b.matches(Regex("[0-9a-fA-F]{6}")) && s.matches(Regex("[0-9a-fA-F]{6}")))
                 val bi = b.toInt(16); val si = s.toInt(16)
                 require(ScreenCandleExtractor.extract(intArrayOf(0), 1, 1, bi, si).status != "INVALID")
-                val ocrCoords = if (allowOcr.isChecked) {
-                    val c = ocrArea.text.toString().split(',').map { it.trim().toFloat() }
+                fun region(field: EditText): FloatArray {
+                    val c = field.text.toString().split(',').map { it.trim().toFloat() }
                     require(c.size == 4 && c.all { it.isFinite() && it in 0f..100f } && c[0] < c[2] && c[1] < c[3])
-                    c.map { it / 100f }.toFloatArray()
-                } else null
+                    return c.map { it / 100f }.toFloatArray()
+                }
+                require(!allowContextOcr.isChecked || allowOcr.isChecked)
+                val ocrCoords = if (allowOcr.isChecked) region(ocrArea) else null
+                val headerCoords = if (allowContextOcr.isChecked) region(headerArea) else null
+                val timeframeCoords = if (allowContextOcr.isChecked) region(timeframeArea) else null
                 val scale = if (allowEstimate.isChecked) {
                     val a = topY.text.toString().trim().toInt(); val z = bottomY.text.toString().trim().toInt()
                     val p = topPrice.text.toString().trim(); val q = bottomPrice.text.toString().trim()
@@ -148,7 +159,8 @@ class MainActivity : Activity() {
                     require(java.net.URI(connection.endpoint).host == "127.0.0.1" && LocalTls.valid(connection.endpoint, connection.certificatePin))
                 }
                 require(!sendEstimate.isChecked || (sendDiagnostics.isChecked && allowEstimate.isChecked && scale != null))
-                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, allowOtc.isChecked, ocrCoords, scale, sendDiagnostics.isChecked, sendEstimate.isChecked)
+                pendingCapture = CaptureConfig(coords.map { it / 100f }.toFloatArray(), bi, si, allowOtc.isChecked,
+                    ocrCoords, headerCoords, timeframeCoords, scale, sendDiagnostics.isChecked, sendEstimate.isChecked)
                 val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 @Suppress("DEPRECATION")
                 startActivityForResult(manager.createScreenCaptureIntent(), 42)

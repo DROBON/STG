@@ -23,7 +23,15 @@ class LocalTextOcr(context: Context) : OcrProvider, AutoCloseable {
         initialize(context) // Only constructed when the user opted into OCR for this session.
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
-    override fun recognize(pixels: IntArray, width: Int, height: Int, frameId: Long, observedAtMs: Long): OcrProvider.Result {
+    override fun recognize(pixels: IntArray, width: Int, height: Int, frameId: Long, observedAtMs: Long): OcrProvider.Result =
+        recognizeTyped(pixels, width, height, frameId, observedAtMs, "price")
+
+    override fun recognizeField(pixels: IntArray, width: Int, height: Int, frameId: Long, observedAtMs: Long, field: String): OcrProvider.Result =
+        recognizeTyped(pixels, width, height, frameId, observedAtMs, field)
+
+    private fun recognizeTyped(pixels: IntArray, width: Int, height: Int, frameId: Long, observedAtMs: Long, field: String): OcrProvider.Result {
+        if (field !in setOf("price", "header", "timeframe"))
+            return OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, reason = "Unsupported OCR field")
         if (width !in 1..1024 || height !in 1..1024 || width.toLong() * height > 500000 || pixels.size != width * height)
             return OcrProvider.Result("OCR_FAILED", frameId, observedAtMs, reason = "Invalid OCR region")
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -38,11 +46,11 @@ class LocalTextOcr(context: Context) : OcrProvider, AutoCloseable {
             callbackOwnsBitmap = true
             val result = Tasks.await(task, 4, TimeUnit.SECONDS)
             val lines = result.textBlocks.flatMap { it.lines }
-            if (lines.size != 1) return OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, reason = "No single numeric line")
+            if (lines.size != 1) return OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, reason = "No single text line")
             val line = lines.single()
             val confidence = line.confidence
-            val value = NumericOcrPolicy.select(listOf(line.text), confidence)
-                ?: return OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, confidence = confidence.takeIf { it.isFinite() && it in 0f..1f }, reason = "Low confidence or ambiguous numeric format")
+            val value = OcrFieldParser.selectRecognized(field, line.text, confidence, observedAtMs, System.currentTimeMillis())
+                ?: return OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, confidence = confidence.takeIf { it.isFinite() && it in 0f..1f }, reason = "Low confidence, stale or ambiguous field")
             val box = line.boundingBox
                 ?: return OcrProvider.Result("OCR_UNKNOWN", frameId, observedAtMs, reason = "No bounding box")
             if (box.left <= 0 || box.top <= 0 || box.right >= width || box.bottom >= height || box.isEmpty)

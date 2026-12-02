@@ -26,6 +26,26 @@ object OcrFieldParser {
     private fun <T> estimate(value: T, item: TextEstimate, time: Long) =
         VisibleField(value, FieldStatus.OCR_ESTIMATE, time, "OCR", item.confidence)
 
+    /** Return only a strictly parsed field, never arbitrary recognized screen text. */
+    fun selectRecognized(field: String, text: String, confidence: Float, observedAtMs: Long, nowMs: Long): String? {
+        if (field !in setOf("header", "timeframe", "price")) return null
+        val input = if (field == "price") text.trim() else text
+        val fields = parse(mapOf(field to listOf(TextEstimate(input, confidence))), observedAtMs, nowMs)
+        return when (field) {
+            "header" -> if (fields.pair.status == FieldStatus.OCR_ESTIMATE && fields.marketType.status == FieldStatus.OCR_ESTIMATE)
+                "${fields.pair.value} ${fields.marketType.value}" else null
+            "timeframe" -> fields.timeframe.value.takeIf { fields.timeframe.status == FieldStatus.OCR_ESTIMATE }
+            "price" -> text.trim().takeIf { fields.price.status == FieldStatus.OCR_ESTIMATE && NumericOcrPolicy.select(listOf(it), confidence) != null }
+            else -> null
+        }
+    }
+
+    /** A disagreement blocks the frame; agreement is not independent verification. */
+    fun conflictsWithHeader(ocrHeader: String?, expectedPair: String, expectedMarket: String): Boolean {
+        val candidate = ocrHeader?.let { MarketHeaderParser.parse(it) } ?: return false
+        return candidate.pair != expectedPair || candidate.type != expectedMarket
+    }
+
     /** `regions` keys: header, price, timeframe, countdown, expiry, payout. */
     fun parse(regions: Map<String, List<TextEstimate>>, observedAtMs: Long, nowMs: Long): VisibleMarketFields {
         if (observedAtMs <= 0 || nowMs < observedAtMs || nowMs - observedAtMs > MAX_AGE_MS) {

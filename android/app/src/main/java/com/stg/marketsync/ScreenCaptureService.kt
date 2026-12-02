@@ -49,6 +49,8 @@ class ScreenCaptureService : Service() {
     private var lastDiagnosticSent = 0L // Main thread; metadata transport is separately opted in.
     private var lastDiagnosticStatus = ""
     private var ocrCrop: FloatArray? = null
+    private var headerCrop: FloatArray? = null
+    private var timeframeCrop: FloatArray? = null
     private var ocr: LocalTextOcr? = null // Worker only.
     private var ocrFailed = false
     private var lastOcrTime = 0L
@@ -154,9 +156,14 @@ class ScreenCaptureService : Service() {
                 require(java.math.BigDecimal(s[1]) > java.math.BigDecimal(s[3]) && java.math.BigDecimal(s[3]).signum() > 0)
             }?.copyOf()
             estimateDeadline = SystemClock.elapsedRealtime() + 30000L
-            ocrCrop = intent.getFloatArrayExtra("ocr_crop")?.also { a ->
+            fun readCrop(key: String): FloatArray? = intent.getFloatArrayExtra(key)?.also { a ->
                 require(a.size == 4 && a.all { it.isFinite() && it in 0f..1f } && a[0] < a[2] && a[1] < a[3])
             }?.copyOf()
+            ocrCrop = readCrop("ocr_crop")
+            headerCrop = readCrop("header_crop")
+            timeframeCrop = readCrop("timeframe_crop")
+            require((headerCrop == null && timeframeCrop == null) ||
+                (ocrCrop != null && headerCrop != null && timeframeCrop != null))
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealMetrics(metrics)
@@ -229,6 +236,8 @@ class ScreenCaptureService : Service() {
                     }
                     val health = frameHealth.observe(hash, now)
                     var ocrText = if (ocrCrop == null) "OCR disabled" else "OCR not sampled on this frame"
+                    var contextText = if (headerCrop == null) "Market/timeframe OCR disabled" else "Market/timeframe OCR not sampled on this frame"
+                    var contextConflict = false
                     var ocrResult: OcrProvider.Result? = null
                     val result = try {
                         val area = ocrCrop
@@ -251,9 +260,23 @@ class ScreenCaptureService : Service() {
                                 } catch (_: Exception) { ocrFailed = true; ocrText = "OCR_UNAVAILABLE" }
                                 finally { cropPixels.fill(0) }
                             }
+                            val headerRegion = headerCrop; val timeframeRegion = timeframeCrop
+                            if (!ocrFailed && headerRegion != null && timeframeRegion != null) {
+                                try {
+                                    val header = recognizeContextRegion(pixels, w, h, headerRegion, "header", currentFrameId, observedAt)
+                                    val timeframe = recognizeContextRegion(pixels, w, h, timeframeRegion, "timeframe", currentFrameId, observedAt)
+                                    if (header.status == "OCR_FAILED" || timeframe.status == "OCR_FAILED") ocrFailed = true
+                                    contextConflict = OcrFieldParser.conflictsWithHeader(header.text, observed.pair, observed.type)
+                                    contextText = when {
+                                        contextConflict -> "OCR/accessibility market conflict; frame discarded."
+                                        else -> "OCR market=${header.text ?: "UNKNOWN"}, timeframe=${timeframe.text ?: "UNKNOWN"}; unverified, no candle timestamp or closure."
+                                    }
+                                } catch (_: Exception) { ocrFailed = true; contextText = "Market/timeframe OCR unavailable" }
+                            }
                         } else if (ocrFailed) ocrText = "OCR_UNAVAILABLE: restart capture to retry"
                         ScreenCandleExtractor.extract(pixels, w, h, bull, bear)
                     } finally { pixels.fill(0) } // Best effort; OS buffers are managed by Android.
+                    if (contextConflict) estimateInputs = null
                     val inputs = estimateInputs
                     var estimatePayload: Map<String, String>? = null
                     var estimateNote = ""
@@ -272,7 +295,7 @@ class ScreenCaptureService : Service() {
                                 "${estimate.status}: ${estimate.candles.size} candidates; last O=${last.open} H=${last.high} L=${last.low} C=${last.close}. User-claimed linear scale, not verified; candle time/closure UNKNOWN."
                         }
                     }
-                    val recheck = if (ocrCrop == null || ocrFailed || result.status != "PARTIAL" || health.state == "UNCHANGED_UNVERIFIED") {
+                    val recheck = if (ocrCrop == null || ocrFailed || contextConflict || result.status != "PARTIAL" || health.state == "UNCHANGED_UNVERIFIED") {
                         diagnosticRescan.reset()
                         "WAIT: OCR, candidate geometry or frame freshness unavailable."
                     } else {
@@ -286,14 +309,34 @@ class ScreenCaptureService : Service() {
                     val metadataOcr = if (ocrCrop == null) "DISABLED" else if (ocrFailed) "OCR_FAILED" else ocrResult?.status ?: "NOT_SAMPLED"
                     val snapshot = if (unchanged) ScreenObservationState.Snapshot("UNCHANGED_UNVERIFIED",
                         "Sampled crop unchanged for ${health.unchangedForMs} ms; feed freshness unknown, candidates cleared. A static market is not proof of a stalled feed.", observedAt, 0, currentFrameId, metadataOcr)
+                    else if (contextConflict) ScreenObservationState.Snapshot("INVALID",
+                        "OCR/accessibility market conflict; frame and estimate discarded. Both sources are unverified. WAIT.", observedAt, 0, currentFrameId, metadataOcr)
                     else ScreenObservationState.Snapshot(result.status,
-                        "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
+                        "Frame $currentFrameId ($w × $h crop); $geometry; sampled change=${health.state}. $ocrText. $contextText. Diagnostic recheck $recheck. $estimateNote No verified price, candle time or closure.", observedAt, result.shapes.size, currentFrameId, metadataOcr)
                     main.post { publishFrame(market, rev, now, snapshot, estimatePayload) }
                 }
             } catch (_: Exception) { main.post { if (active && generation == rev) fail("INTERRUPTED", "Frame processing failed") } }
         }, workerHandler)
         return r
     }
+    /** Worker-only. Each typed region is bounded and cleared; no raw OCR text is retained or sent. */
+    private fun recognizeContextRegion(pixels: IntArray, width: Int, height: Int, area: FloatArray,
+                                       field: String, frameId: Long, observedAt: Long): OcrProvider.Result {
+        val left = (area[0] * width).toInt().coerceIn(0, width - 1)
+        val top = (area[1] * height).toInt().coerceIn(0, height - 1)
+        val right = (area[2] * width).toInt().coerceIn(left + 1, width)
+        val bottom = (area[3] * height).toInt().coerceIn(top + 1, height)
+        val w = right - left; val h = bottom - top
+        if (w > 1024 || h > 1024 || w.toLong() * h > 500000)
+            return OcrProvider.Result("OCR_FAILED", frameId, observedAt, reason = "OCR region too large")
+        val region = IntArray(w * h)
+        try {
+            for (y in 0 until h) System.arraycopy(pixels, (top + y) * width + left, region, y * w, w)
+            val provider = ocr ?: LocalTextOcr(applicationContext).also { ocr = it }
+            return provider.recognizeField(region, w, h, frameId, observedAt, field)
+        } finally { region.fill(0) }
+    }
+
     /** Runs on main. The market revision check and in-memory UI state commit share one lock. */
     private fun publishFrame(market: VersionedState.Capture<MarketState.Snapshot>, rev: Int,
                              acquiredAt: Long, snapshot: ScreenObservationState.Snapshot,
