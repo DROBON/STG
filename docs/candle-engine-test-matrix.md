@@ -13,7 +13,7 @@ Eighteen equally weighted whole-requirement groups: A1–A5, B1–B7 and C1–C6
 | A1 Candle engine | PARTIAL | `ScreenCandleTracker`, `ChartLayoutGuard`, `ScreenCaptureService.kt`; `test_screen_candle_tracker.py` and `ChartLayoutGuardTest.kt` cover stale bars, geometry changes and resets. Claims only; no verified Android anchoring, closure, scale or device proof. |
 | A2 Indicators | PARTIAL | `indicators.py`, `test_indicators.py`, NORMAL replay: causal historical indicators only; no verified live integration. |
 | A3 Patterns | PARTIAL | `candle_intelligence.py`, `test_chart_pattern_shapes.py`: causal historical shapes; incomplete validated lifecycle. |
-| A4 Structure/zones | PARTIAL | `causal_price_context`, candle intelligence tests: prior pivot heuristics only; durable lifecycle and multi-timeframe absent. |
+| A4 Structure/zones | PARTIAL | `causal_price_context` and `multi_timeframe_context.compare_closed_bars`: prior-pivot zone heuristics and separate in-memory candle-body comparison. `test_multi_timeframe_context.py` tests causal alignment, missing/disagreement and scope; durable lifecycle and integrated persistent multi-timeframe context absent. |
 | A5 Early prediction | PARTIAL | `early_research.py`, `EarlyResearchHistory`, `test_early_history.py`, `test_context_hypotheses.py`, HTTPS/UI: account-scoped imported-bar CREATED/INVALIDATED/EXPIRED events, contextual hints and migration tests. No live lifecycle or verified outcomes; hints not persisted and multi-timeframe UNKNOWN. |
 | B1 Account isolation | PARTIAL | research history and scoped HTTPS tests; unverified live identity and end-to-end isolation absent. |
 | B2 28 gates | PARTIAL | gate audit and synthetic tests; trusted producers and policy absent. |
