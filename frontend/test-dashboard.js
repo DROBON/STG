@@ -54,7 +54,7 @@ const {execFileSync} = require('node:child_process');
   const live = JSON.parse(execFileSync('python3', ['-c', `
 import datetime as d, json, time
 from backend.local_bridge import State
-s=State(); n=time.time()
+s=State(); n=int(time.time())  # Whole seconds avoid ISO microsecond rounding into the future.
 e={'timestamp':d.datetime.fromtimestamp(n,d.timezone.utc).isoformat(),'asset':'EUR/USD','market_type':'NORMAL','status':'DETECTED','source':'ACCESSIBILITY','confidence':0.0,'quotex_foreground':True}
 s.update(e,n); x=s.status(n); lease=s.start_screen({'instance':x['observation_instance'],'revision':x['observation_revision']},n)['lease']
 t=int((n+0.001)*1000); s.screen_frame({'lease':lease,'frame_id':1,'observed_at_ms':t,'geometry_status':'PARTIAL','candidates':2,'ocr_status':'OCR_ESTIMATE','timeframe_seconds':60,'chart_session':'12345678-1234-4abc-8def-123456789abc'},n+0.001)

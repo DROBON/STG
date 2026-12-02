@@ -108,6 +108,32 @@ class ScreenBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError): start(self.s, self.now + 2)
         self.assertEqual(self.s.status(self.now + 2)['signal'], 'WAIT')
 
+    def test_estimate_and_otc_switch_race_cannot_mix_scope_or_persist_research(self):
+        estimate = {'open':'1.10', 'high':'1.20', 'low':'1.00', 'close':'1.10'}
+        for _ in range(20):
+            state = State(); state.update(event(self.now), self.now); lease = start(state, self.now)
+            barrier = threading.Barrier(2); results = []
+            def observe():
+                barrier.wait()
+                try: results.append(state.screen_frame(frame(lease, 1, self.now + 1, estimate=estimate), self.now + 1))
+                except ValueError: results.append(None)
+            def switch():
+                barrier.wait(); state.update(event(self.now + 1, market='OTC'), self.now + 1)
+            threads = [threading.Thread(target=observe), threading.Thread(target=switch)]
+            for thread in threads: thread.start()
+            for thread in threads: thread.join(timeout=2); self.assertFalse(thread.is_alive())
+            self.assertEqual(len(results), 1)
+            if results[0] is not None:
+                result = results[0]
+                self.assertEqual(result['detection']['market_type'], 'NORMAL')
+                self.assertEqual(result['screen_diagnostic']['single_frame_research']['confirmation'], 'UNCONFIRMED')
+                self.assertEqual(result['signal'], 'WAIT')
+            final = state.status(self.now + 1)
+            self.assertEqual((final['detection']['market_type'], final['signal']), ('OTC', 'WAIT'))
+            self.assertEqual(final['screen_diagnostic']['status'], 'UNAVAILABLE')
+            self.assertIsNone(state.screen_lease)
+            with self.assertRaises(ValueError): start(state, self.now + 1)
+
     def test_opt_in_timeframe_ocr_claim_never_becomes_verified_or_retained(self):
         lease = start(self.s, self.now)
         result = self.s.screen_frame(frame(lease, 1, self.now, timeframe_seconds=300), self.now)
