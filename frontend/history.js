@@ -121,7 +121,9 @@
         if (!response.ok) throw new Error('unavailable');
         const data = await response.json();
         if (document.hidden || captured !== screenEpoch) return;
-        if (data.account_context !== 'UNKNOWN' || typeof data.enabled !== 'boolean' || !Array.isArray(data.events)) throw new Error('invalid');
+        if (data.account_context !== 'UNKNOWN' || typeof data.enabled !== 'boolean' || !Array.isArray(data.events) ||
+            !['DISABLED','ENABLED','ERROR'].includes(data.recording_status) ||
+            (data.enabled === (data.recording_status === 'DISABLED'))) throw new Error('invalid');
         if (!data.enabled) { clearScreen('Screen diagnostic recording is off.'); return; }
         screenList.replaceChildren();
         for (const item of data.events.slice(0, 30)) {
@@ -133,7 +135,8 @@
           row.textContent = `${new Date(item.at * 1000).toLocaleString()} · ${item.asset_claim} claim · ${item.state}: ${item.reason} · UNKNOWN account · BLOCK`;
           screenList.append(row);
         }
-        screenStatus.textContent = screenList.children.length ? 'Unverified diagnostic transitions only; not candle history.' : 'No screen diagnostic transitions.';
+        screenStatus.textContent = data.recording_status === 'ERROR' ? 'Screen diagnostic recording error; history may be incomplete.' :
+          (screenList.children.length ? 'Unverified diagnostic transitions only; not candle history.' : 'No screen diagnostic transitions.');
       } catch (_) { if (!document.hidden && captured === screenEpoch) clearScreen('Screen diagnostic history unavailable.'); }
       finally { clearTimeout(timer); screenInflight = false; if (!document.hidden && captured !== screenEpoch) refreshScreen(); }
     }

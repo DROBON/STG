@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import ssl
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -809,6 +810,14 @@ class TlsIntegrationTests(unittest.TestCase):
             self.assertNotIn(b'12345678', raw); self.assertNotIn(b'CALL', raw)
             self.assertEqual(self.raw_call('GET', '/api/dashboard/screen-history?account_context=REAL', headers={'Cookie':cookie})[0], 400)
             self.assertEqual(self.call('GET', '/api/screen-history')[0], 200)
+            time.sleep(0.01)
+            body['frame_id'] = 3; body['observed_at_ms'] = int(time.time()*1000)
+            body['geometry_association'].update(frame_id=3, samples=3, elapsed_ms=3000)
+            with patch.object(history, 'record', side_effect=sqlite3.OperationalError('private')):
+                code, result = self.call('POST', '/api/screen/frame', body)
+            self.assertEqual(code, 200); self.assertEqual(result['status']['screen_history_status'], 'ERROR')
+            code, _, raw = self.raw_call('GET', '/api/dashboard/screen-history', headers={'Cookie':cookie})
+            self.assertEqual(json.loads(raw)['recording_status'], 'ERROR'); self.assertNotIn(b'private', raw)
         finally:
             self.server.state = previous
 

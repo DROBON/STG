@@ -120,8 +120,9 @@ const vm = require('node:vm');
     createElement:()=>({textContent:''}), addEventListener:(name, fn)=>{(screenListeners[name] ||= []).push(fn);}};
   const validScreenEvent = {at:1767225600, asset_claim:'EUR/USD', market_type_claim:'NORMAL', account_context:'UNKNOWN',
     state:'UNANCHORED', reason:'DELIVERY_GAP', classification:'UNVERIFIED_DIAGNOSTIC', decision:'BLOCK'};
+  let screenRecordingStatus = 'ENABLED';
   const ctx5 = {document:doc5, AbortController, Date, Number, setTimeout:()=>1, clearTimeout:()=>{}, setInterval:()=>{},
-    fetch:async url=>url === '/api/dashboard/screen-history' ? {ok:true,json:async()=>({enabled:true,account_context:'UNKNOWN',
+    fetch:async url=>url === '/api/dashboard/screen-history' ? {ok:true,json:async()=>({enabled:true,recording_status:screenRecordingStatus,account_context:'UNKNOWN',
       events:[validScreenEvent,{...validScreenEvent, account_context:'REAL'}, {...validScreenEvent, market_type_claim:'OTC'},
         {...validScreenEvent, reason:'<script>'}, {...validScreenEvent, decision:'CALL'}]})}
       : {ok:true,json:async()=>({enabled:false,observations:[]})}};
@@ -129,5 +130,7 @@ const vm = require('node:vm');
   assert.equal(screenList.children.length,1); assert.match(screenList.children[0].textContent,/DELIVERY_GAP.*UNKNOWN account.*BLOCK/);
   doc5.hidden=true; screenListeners.visibilitychange.forEach(fn=>fn());
   assert.equal(screenList.children.length,0); assert.match(screenStatus.textContent,/hidden/);
+  screenRecordingStatus = 'ERROR'; doc5.hidden=false; screenListeners.visibilitychange.forEach(fn=>fn()); await tick();
+  assert.match(screenStatus.textContent,/recording error/);
   console.log('History controlled tests passed: disabled, records, safe text, background, offline, outcomes, screen, pattern and multi-timeframe scope/forgery.');
 })().catch(err => { console.error(err); process.exitCode = 1; });

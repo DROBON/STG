@@ -723,7 +723,9 @@ class Handler(BaseHTTPRequestHandler):
             rows = history.recent() if history is not None else []
         except (sqlite3.Error, OSError, ValueError):
             self.reply(503, {'error':'screen history unavailable'}); return
-        self.reply(200, {'enabled':history is not None, 'account_context':'UNKNOWN', 'events':rows})
+        self.reply(200, {'enabled':history is not None, 'account_context':'UNKNOWN', 'events':rows,
+                         'recording_status':('DISABLED' if history is None else
+                                              'ERROR' if self.server.state.screen_history_error else 'ENABLED')})
 
     def wait_history_response(self):
         history = self.server.state.decisions.history
