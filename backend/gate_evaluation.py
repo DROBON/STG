@@ -120,6 +120,11 @@ def candle(v, p):
     op, hi, lo, close = (number(v[k]) for k in ('open', 'high', 'low', 'close'))
     if min(op, hi, lo, close) <= 0 or hi < max(op, lo, close) or lo > min(op, hi, close):
         return False
+    quality = text(v['classification'], ('VERIFIED', 'SCREEN_ESTIMATED', 'UNVERIFIED', 'INVALID', 'UNKNOWN'))
+    if quality == 'INVALID':
+        return False
+    if quality != 'VERIFIED':
+        return None
     closure = text(v['closure'], ('CLOSED', 'FORMING', 'UNKNOWN'))
     return True if closure == 'CLOSED' else False if closure == 'FORMING' else None
 
@@ -213,8 +218,12 @@ def final_candle(v, p):
     first, second = v['analysis_ohlc'], v['rescan_ohlc']
     if not isinstance(first, dict) or not isinstance(second, dict):
         raise ValueError('invalid candles')
-    if candle({**first, 'closure': 'CLOSED'}, p) is not True or candle({**second, 'closure': 'CLOSED'}, p) is not True:
+    first_valid = candle({**first, 'closure': 'CLOSED', 'classification': v['analysis_classification']}, p)
+    second_valid = candle({**second, 'closure': 'CLOSED', 'classification': v['rescan_classification']}, p)
+    if first_valid is False or second_valid is False:
         return False
+    if first_valid is not True or second_valid is not True:
+        return None
     tolerance = number(p['price_tolerance'])
     if tolerance < 0:
         raise ValueError('invalid tolerance')
@@ -339,7 +348,9 @@ def evaluate_gates(evidence, now, policy):
                         status, reason = 'FAIL', f'{gate_id}: condition contradicted'
                     elif outcome is None:
                         reason = f'{gate_id}: required verified fact unavailable'
-                    elif item.quality != 'VERIFIED':
+                    elif item.quality != 'VERIFIED' or item.source.upper() in {
+                            'ACCESSIBILITY', 'SCREEN', 'SCREEN_ESTIMATED', 'MEDIA_PROJECTION', 'OCR', 'OCR_ESTIMATE',
+                            'CSV_IMPORT', 'UNVERIFIED_IMPORT'}:
                         reason = f'{gate_id}: condition cannot be verified from unverified evidence'
                     elif outcome == 'NOT_APPLICABLE':
                         status, reason = 'NOT_APPLICABLE', 'Verified NORMAL classification; OTC-specific calibration does not apply'

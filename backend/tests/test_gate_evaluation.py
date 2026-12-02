@@ -22,7 +22,7 @@ CASES = {
     'DATA_FRESHNESS': ({'time':995}, {'time':994}),
     'SCREEN_CURRENT': ({'frame_id':1, 'foreground':True, 'time':999}, {'foreground':False}),
     'EXTRACTION_QUALITY': ({'classification':'VERIFIED', 'clipped':False}, {'clipped':True}),
-    'CANDLE_INTEGRITY': ({**OHLC, 'closure':'CLOSED'}, {'high':'.8'}),
+    'CANDLE_INTEGRITY': ({**OHLC, 'classification':'VERIFIED', 'closure':'CLOSED'}, {'high':'.8'}),
     'MISSING_DATA': ({'period_seconds':60, 'timestamps':[0, 60, 120]}, {'timestamps':[0, 60, 180]}),
     'SOURCE_SCREEN_CONFLICT': ({'source_price':'1', 'screen_price':'1.01'}, {'screen_price':'1.02'}),
     'PATTERN_EVIDENCE': ({'pattern_count':1}, {'pattern_count':0}),
@@ -36,7 +36,7 @@ CASES = {
     'ENTRY_TIMING': ({'signal_time':998, 'expiry_time':1010}, {'signal_time':996}),
     'SIGNAL_FRESHNESS': ({'time':995}, {'time':994}),
     'FINAL_RESCAN': (RESCAN, {'current_revision':5}),
-    'FINAL_PRICE_CANDLE_REVALIDATION': ({'analysis_candle_id':'c1', 'rescan_candle_id':'c1', 'analysis_scale_id':'s1', 'rescan_scale_id':'s1', 'analysis_ohlc':OHLC, 'rescan_ohlc':OHLC, 'closed':True}, {'rescan_scale_id':'s2'}),
+    'FINAL_PRICE_CANDLE_REVALIDATION': ({'analysis_candle_id':'c1', 'rescan_candle_id':'c1', 'analysis_scale_id':'s1', 'rescan_scale_id':'s1', 'analysis_ohlc':OHLC, 'rescan_ohlc':OHLC, 'analysis_classification':'VERIFIED', 'rescan_classification':'VERIFIED', 'closed':True}, {'rescan_scale_id':'s2'}),
     'INVALIDATION': ({'invalidated':False, 'analysis_id':'a1', 'current_analysis_id':'a1'}, {'invalidated':True}),
     'EXPIRY_TIMEFRAME': ({'period_seconds':60, 'signal_time':1000, 'expiry_time':1060}, {'expiry_time':1061}),
     'OTC_CALIBRATION': ({'market_type':'OTC', 'calibration_market':'OTC', 'sample_count':30, 'model_version':'v1', 'calibration_model_version':'v1'}, {'calibration_market':'NORMAL'}),
@@ -81,8 +81,14 @@ class GateEvaluationTests(unittest.TestCase):
         self.assertEqual(result('OTC_CALIBRATION', {**positive, 'calibration_market':'NORMAL'})['status'], 'FAIL')
         self.assertEqual(result('DATA_FRESHNESS', {'time':995}, at=985)['status'], 'PASS')
         self.assertEqual(result('DATA_FRESHNESS', {'time':995}, at=984.999)['status'], 'UNKNOWN')
-        self.assertEqual(result('CANDLE_INTEGRITY', {**OHLC, 'closure':'UNKNOWN'})['status'], 'UNKNOWN')
-        self.assertEqual(result('CANDLE_INTEGRITY', {**OHLC, 'closure':'FORMING'})['status'], 'FAIL')
+        self.assertEqual(result('CANDLE_INTEGRITY', {**OHLC, 'classification':'VERIFIED', 'closure':'UNKNOWN'})['status'], 'UNKNOWN')
+        self.assertEqual(result('CANDLE_INTEGRITY', {**OHLC, 'classification':'VERIFIED', 'closure':'FORMING'})['status'], 'FAIL')
+        self.assertEqual(result('CANDLE_INTEGRITY', {**OHLC, 'classification':'SCREEN_ESTIMATED', 'closure':'CLOSED'})['status'], 'UNKNOWN')
+        sample = CASES['FINAL_PRICE_CANDLE_REVALIDATION'][0]
+        self.assertEqual(result('FINAL_PRICE_CANDLE_REVALIDATION', {**sample, 'rescan_classification':'SCREEN_ESTIMATED'})['status'], 'UNKNOWN')
+        ev = Evidence(CASES['CANDLE_INTEGRITY'][0], 999, 'VERIFIED', 'SCREEN_ESTIMATED', 1, 'c1')
+        report = evaluate_gates({'CANDLE_INTEGRITY':ev}, 1000, POLICY)
+        self.assertEqual(next(g for g in report['gates'] if g['id'] == 'CANDLE_INTEGRITY')['status'], 'UNKNOWN')
 
     def test_na_requires_verified_normal_and_still_blocks(self):
         v = {'market_type':'NORMAL'}

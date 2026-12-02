@@ -13,6 +13,7 @@ import itertools
 import re
 import secrets
 import statistics
+import threading
 
 if __package__:
     from .critical_gates import historical_gates
@@ -79,6 +80,7 @@ class ScreenCandleTracker:
         self.current = None
         self.epoch = 0
         self.stream_id = secrets.token_hex(16)
+        self._lock = threading.Lock()
 
     def _invalidate(self, reason):
         self.current = None
@@ -86,7 +88,11 @@ class ScreenCandleTracker:
         return {'status': 'INVALIDATED', 'reason': reason, 'classification': 'SCREEN_ESTIMATED', 'decision': 'WAIT'}
 
     def observe(self, frame, now):
-        keys = {'frame_id', 'observed_at', 'candle_start', 'asset', 'market_type', 'scale_id',
+        with self._lock:
+            return self._observe_locked(frame, now)
+
+    def _observe_locked(self, frame, now):
+        keys = {'frame_id', 'observed_at', 'candle_start', 'asset', 'market_type', 'period_seconds', 'scale_id',
                 'open', 'high', 'low', 'close', 'closure'}
         try:
             if not isinstance(frame, dict) or set(frame) != keys:
@@ -106,6 +112,8 @@ class ScreenCandleTracker:
             self.last_frame_time = seen
             if frame['asset'] != self.asset or frame['market_type'] != self.market_type:
                 return self._invalidate('MARKET_CHANGED')
+            if type(frame['period_seconds']) is not int or frame['period_seconds'] != self.period:
+                return self._invalidate('TIMEFRAME_CHANGED_OR_UNKNOWN')
             scale = frame['scale_id']
             if not isinstance(scale, str) or re.fullmatch(r'[A-Za-z0-9_.:-]{1,80}', scale) is None:
                 return self._invalidate('SCALE_UNKNOWN')
@@ -155,17 +163,19 @@ class ScreenCandleTracker:
 
     def candle_gate_evidence(self):
         """Return only UNVERIFIED gate evidence; a stable claim is not verified closure."""
-        if self.current is None:
-            return None
         if __package__:
             from .gate_evaluation import Evidence
         else:
             from gate_evaluation import Evidence
-        c = self.current
-        values = {name: str(c['bar'][key]) for name, key in (('open','o'), ('high','h'), ('low','l'), ('close','c'))}
-        values['closure'] = 'UNKNOWN'
-        return Evidence(values, c['observed_at'].timestamp(), 'UNVERIFIED', 'SCREEN_ESTIMATED',
-                        c['frame_id'], c['identity'])
+        with self._lock:
+            if self.current is None:
+                return None
+            c = self.current
+            values = {name: str(c['bar'][key]) for name, key in (('open','o'), ('high','h'), ('low','l'), ('close','c'))}
+            values['closure'] = 'UNKNOWN'
+            values['classification'] = 'SCREEN_ESTIMATED'
+            return Evidence(values, c['observed_at'].timestamp(), 'UNVERIFIED', 'SCREEN_ESTIMATED',
+                            c['frame_id'], c['identity'])
 
 
 def ratio(a, b):

@@ -7,7 +7,7 @@ from backend.gate_evaluation import evaluate_gates
 def frame(i, second, start='2026-01-01T00:00:00Z', **extra):
     stamp = f'2026-01-01T00:{second // 60:02d}:{second % 60:02d}Z'
     value = {'frame_id': i, 'observed_at': stamp, 'candle_start': start, 'asset': 'EUR/USD',
-             'market_type': 'OTC', 'scale_id': 'scale-1', 'open': '1', 'high': '1.2',
+             'market_type': 'OTC', 'period_seconds': 60, 'scale_id': 'scale-1', 'open': '1', 'high': '1.2',
              'low': '.9', 'close': '1.1', 'closure': 'FORMING'}
     value.update(extra)
     return value
@@ -60,6 +60,8 @@ class ScreenCandleTrackerTests(unittest.TestCase):
         self.assertEqual(run(self.tracker, frame(4, 4, scale_id='scale-2', high='1.1'))['reason'], 'INCONSISTENT_CANDLE_EVOLUTION')
         run(self.tracker, frame(5, 5))
         self.assertEqual(run(self.tracker, frame(6, 6, market_type='NORMAL'))['reason'], 'MARKET_CHANGED')
+        run(self.tracker, frame(7, 7))
+        self.assertEqual(run(self.tracker, frame(8, 8, period_seconds=120))['reason'], 'TIMEFRAME_CHANGED_OR_UNKNOWN')
         self.assertIsNone(self.tracker.candle_gate_evidence())
 
     def test_unknown_or_inconsistent_close_never_promotes(self):
