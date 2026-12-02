@@ -130,7 +130,7 @@ class LiveEvidenceLedger:
                                asset, market_type, generation, revision, 'SCHEMA_CHECKED_UNVERIFIED')
             self.reason = 'CLIENT_CLAIM'
 
-    def evaluate(self, *, now, generation, revision, screen_claim=None):
+    def evaluate(self, *, now, generation, revision, screen_claim=None, tracker_evidence=None):
         if type(now) not in (int, float) or not math.isfinite(now):
             raise ValueError('invalid evidence evaluation time')
         with self.lock:
@@ -171,10 +171,12 @@ class LiveEvidenceLedger:
                 if screen_claim['geometry_status'] == 'PARTIAL':
                     evidence['EXTRACTION_QUALITY'] = Evidence({'classification':'SCREEN_ESTIMATED'},
                         screen_claim['observed_at'], 'UNVERIFIED', 'SCREEN_ESTIMATED', screen_claim['frame_id'])
-                    if screen_claim['estimate'] is not None:
-                        evidence['CANDLE_INTEGRITY'] = Evidence({**screen_claim['estimate'],
-                            'classification':'SCREEN_ESTIMATED', 'closure':'UNKNOWN'}, screen_claim['observed_at'],
-                            'UNVERIFIED', 'SCREEN_ESTIMATED', screen_claim['frame_id'])
+                    if (isinstance(tracker_evidence, Evidence) and tracker_evidence.quality == 'UNVERIFIED' and
+                            tracker_evidence.source == 'SCREEN_ESTIMATED' and
+                            tracker_evidence.frame_id == screen_claim['frame_id'] and
+                            tracker_evidence.observed_at == screen_claim['observed_at'] and
+                            tracker_evidence.candle_ref is None):
+                        evidence['CANDLE_INTEGRITY'] = tracker_evidence
             report = evaluate_gates(evidence, now, {'max_evidence_age_seconds': self.ttl, 'max_age_seconds': 6})
             for gate in report['gates']:
                 is_screen = screen_claim is not None and gate['id'] in evidence and gate['id'] in ('SCREEN_CURRENT', 'EXTRACTION_QUALITY', 'CANDLE_INTEGRITY')

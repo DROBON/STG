@@ -71,7 +71,7 @@ class ScreenCandleTracker:
     """
     def __init__(self, asset, market_type, period, max_frame_age_seconds):
         if (not isinstance(asset, str) or not PAIR.fullmatch(asset) or market_type not in ('NORMAL', 'OTC') or
-                type(period) is not int or not 1 <= period <= 86400 or type(max_frame_age_seconds) is not int or
+                (period is not None and (type(period) is not int or not 1 <= period <= 86400)) or type(max_frame_age_seconds) is not int or
                 not 1 <= max_frame_age_seconds <= 30):
             raise ValueError('invalid tracker configuration')
         self.asset, self.market_type, self.period = asset, market_type, period
@@ -92,6 +92,8 @@ class ScreenCandleTracker:
             return self._observe_locked(frame, now)
 
     def _observe_locked(self, frame, now):
+        if self.period is None:
+            return self._invalidate('TIMEFRAME_UNKNOWN')
         keys = {'frame_id', 'observed_at', 'candle_start', 'asset', 'market_type', 'period_seconds', 'scale_id',
                 'open', 'high', 'low', 'close', 'closure'}
         try:
@@ -162,6 +164,54 @@ class ScreenCandleTracker:
                     'ohlc': {name: str(bar[key]) for name, key in (('open','o'), ('high','h'), ('low','l'), ('close','c'))}}
         except (ValueError, TypeError, OverflowError, KeyError):
             return self._invalidate('MALFORMED_OR_INVALID_CANDLE')
+
+    def observe_unanchored(self, frame, now):
+        """Validate a single opted-in estimate with no asserted time/scale/identity.
+
+        Only frame watermarks are retained; OHLC and gate evidence exist solely
+        in the returned value. No continuity, candle identity, closure, timeframe
+        or source trust is inferred, even across repeated observations.
+        """
+        if __package__:
+            from .gate_evaluation import Evidence
+        else:
+            from gate_evaluation import Evidence
+        with self._lock:
+            if self.period is not None:
+                return self._invalidate('UNANCHORED_MODE_REQUIRED'), None
+            keys = {'frame_id', 'observed_at', 'asset', 'market_type', 'open', 'high', 'low', 'close'}
+            try:
+                if not isinstance(frame, dict):
+                    return self._invalidate('MALFORMED_FRAME'), None
+                frame_id = frame.get('frame_id')
+                if type(frame_id) is not int or not 1 <= frame_id <= 2**53:
+                    return self._invalidate('INVALID_FRAME_ID'), None
+                if frame_id <= self.last_frame_id:
+                    return self._invalidate('DUPLICATE_OR_OUT_OF_ORDER_FRAME'), None
+                self.last_frame_id = frame_id
+                if set(frame) != keys:
+                    return self._invalidate('MALFORMED_FRAME'), None
+                seen, current_time = timestamp(frame['observed_at']), timestamp(now)
+                if self.last_frame_time is not None and seen <= self.last_frame_time:
+                    return self._invalidate('DUPLICATE_OR_OUT_OF_ORDER_FRAME'), None
+                if not 0 <= (current_time - seen).total_seconds() <= self.max_frame_age:
+                    return self._invalidate('FRAME_STALE_OR_FUTURE'), None
+                self.last_frame_time = seen
+                if frame['asset'] != self.asset or frame['market_type'] != self.market_type:
+                    return self._invalidate('MARKET_CHANGED'), None
+                values = {key: price(frame[key]) for key in ('open', 'high', 'low', 'close')}
+                if values['high'] < max(values.values()) or values['low'] > min(values.values()):
+                    return self._invalidate('INVALID_OHLC'), None
+                # No retained current bar or stable identity can be established here.
+                self.current = None
+                evidence = Evidence({**{k:str(v) for k,v in values.items()}, 'closure':'UNKNOWN',
+                                     'classification':'SCREEN_ESTIMATED'}, seen.timestamp(),
+                                    'UNVERIFIED', 'SCREEN_ESTIMATED', frame_id)
+                return {'status':'UNANCHORED', 'decision':'WAIT', 'classification':'SCREEN_ESTIMATED',
+                        'frame_id':frame_id, 'timeframe':'UNKNOWN', 'closure':'UNKNOWN',
+                        'identity':'UNKNOWN'}, evidence
+            except (ValueError, TypeError, OverflowError, KeyError, ArithmeticError):
+                return self._invalidate('MALFORMED_OR_INVALID_CANDLE'), None
 
     def candle_gate_evidence(self):
         """Return only UNVERIFIED gate evidence; a stable claim is not verified closure."""

@@ -26,11 +26,11 @@ from urllib.parse import parse_qs, urlsplit
 if __package__:
     from .evidence_provenance import LiveEvidenceLedger
     from .decision_lifecycle import WaitDecisionLifecycle
-    from .candle_intelligence import price as screen_price
+    from .candle_intelligence import ScreenCandleTracker, price as screen_price
 else:
     from evidence_provenance import LiveEvidenceLedger
     from decision_lifecycle import WaitDecisionLifecycle
-    from candle_intelligence import price as screen_price
+    from candle_intelligence import ScreenCandleTracker, price as screen_price
 
 PAIR = re.compile(r"^[A-Z]{3}/[A-Z]{3,4}$")
 MAX_BODY = 2048
@@ -147,7 +147,8 @@ class State:
             self.screen_lease = {'id':secrets.token_hex(16), 'revision':self.observation_revision,
                                  'generation':self.generation, 'asset':event['asset'], 'market_type':event['market_type'],
                                  'issued_at':now, 'expires_at':min(now + TTL, event['timestamp'] + TTL),
-                                 'last_id':0, 'last_at':None, 'frame':None, 'rescan':None}
+                                 'last_id':0, 'last_at':None, 'frame':None, 'rescan':None,
+                                 'tracker':ScreenCandleTracker(event['asset'], event['market_type'], None, 6)}
             return {'lease':self.screen_lease['id'], 'expires_at':self.screen_lease['expires_at'], 'state':'WAIT'}
 
     def screen_frame(self, request, now=None):
@@ -204,8 +205,20 @@ class State:
                               'expires_at':min(observed_at + 6, lease['expires_at']),
                               'geometry_status':request['geometry_status'], 'candidates':request['candidates'],
                               'ocr_status':request['ocr_status'], 'estimate_processed':estimate is not None}
-            # OHLC is evaluated for this response only; it is not retained in the lease.
-            return self._status(now, estimate=dict(estimate) if estimate is not None else None)
+            # The unanchored tracker retains only watermarks, never prices; no
+            # candle identity, interval or closure is invented from frame time.
+            tracker_evidence = None
+            if estimate is not None:
+                tracker_frame = {'frame_id':request['frame_id'],
+                                 'observed_at':dt.datetime.fromtimestamp(observed_at, dt.timezone.utc).isoformat(),
+                                 'asset':lease['asset'], 'market_type':lease['market_type'], **estimate}
+                track, tracker_evidence = lease['tracker'].observe_unanchored(
+                    tracker_frame, dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat())
+                if track['status'] != 'UNANCHORED' or tracker_evidence is None:
+                    self.screen_lease = None
+                    raise ValueError('invalid screen estimate')
+            # Evidence and OHLC are evaluated for this response only.
+            return self._status(now, tracker_evidence=tracker_evidence)
 
     def start_screen_rescan(self, request, now=None):
         """Start a revocable, diagnostic-only fresh-frame recheck; never authorize signals."""
@@ -293,7 +306,7 @@ class State:
         with self.lock:
             return self._status(time.time() if now is None else now)
 
-    def _status(self, now, estimate=None):
+    def _status(self, now, tracker_evidence=None):
         event = self.event
         fresh = bool(event and -5 <= now - event['timestamp'] <= TTL)
         asset = event['asset'] if fresh else ''
@@ -311,8 +324,8 @@ class State:
         if lease and lease['frame'] and now > lease['frame']['expires_at']:
             lease['frame'] = None  # Expired data cannot reappear after a clock change.
         screen = lease['frame'] if lease and lease['frame'] and 0 <= now - lease['frame']['observed_at'] <= 6 else None
-        screen_for_gate = {**screen, 'estimate':estimate} if screen else None
-        gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision, screen_claim=screen_for_gate)
+        gate_report = self.evidence_ledger.evaluate(now=now, generation=self.generation, revision=self.observation_revision,
+                                                    screen_claim=screen, tracker_evidence=tracker_evidence if screen else None)
         lifecycle = self.decisions.update(now=now, generation=self.generation, revision=self.observation_revision,
                                           asset=asset, market_type=kind, claimed_at=event['timestamp'] if event else now,
                                           provenance_status=gate_report['provenance_status'])

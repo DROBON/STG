@@ -63,6 +63,10 @@ class ScreenBridgeTests(unittest.TestCase):
         self.assertNotIn('estimate', result['screen_diagnostic'])
         self.assertNotIn('1.125', str(result))
         self.assertNotIn('1.125', str(self.s.screen_lease))
+        tracker = self.s.screen_lease['tracker']
+        self.assertEqual((tracker.period, tracker.last_frame_id, tracker.market_type), (None, 1, 'NORMAL'))
+        self.assertIsNone(tracker.current)
+        self.assertNotIn('1.125', str(tracker.__dict__))
         later_gate = next(g for g in self.s.status(self.now)['gate_evaluation']['gates'] if g['id'] == 'CANDLE_INTEGRITY')
         self.assertIsNone(later_gate['provenance'])
         gate = next(g for g in result['gate_evaluation']['gates'] if g['id'] == 'CANDLE_INTEGRITY')
@@ -106,6 +110,21 @@ class ScreenBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':6}, self.now + 10)
         self.s.update(event(self.now + 11, market='OTC'), self.now + 11)
         with self.assertRaises(ValueError): self.s.finish_screen_rescan({'lease':lease, 'rescan':ticket, 'frame_id':6}, self.now + 11)
+
+    def test_rescan_rejects_cross_lease_and_revision_change(self):
+        lease = start(self.s, self.now)
+        self.s.screen_frame(frame(lease, 1, self.now), self.now)
+        ticket = self.s.start_screen_rescan({'lease':lease, 'frame_id':1}, self.now)['rescan']
+        self.s.screen_frame(frame(lease, 2, self.now + 1), self.now + 1)
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':lease, 'rescan':'f' * 32, 'frame_id':2}, self.now + 1)
+        self.s.update(event(self.now + 2, market='OTC'), self.now + 2)
+        new_lease = start(self.s, self.now + 2)
+        self.s.screen_frame(frame(new_lease, 1, self.now + 2), self.now + 2)
+        with self.assertRaises(ValueError):
+            self.s.finish_screen_rescan({'lease':new_lease, 'rescan':ticket, 'frame_id':1}, self.now + 2)
+        self.assertEqual(self.s.status(self.now + 2)['detection']['market_type'], 'OTC')
+        self.assertEqual(self.s.status(self.now + 2)['signal'], 'WAIT')
 
     def test_competing_rescan_commits_have_one_winner(self):
         lease = start(self.s, self.now)

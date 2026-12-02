@@ -21,6 +21,37 @@ class ScreenCandleTrackerTests(unittest.TestCase):
     def setUp(self):
         self.tracker = ScreenCandleTracker('EUR/USD', 'OTC', 60, 5)
 
+    def test_unanchored_estimate_never_infers_candle_identity_timeframe_or_closure(self):
+        tracker = ScreenCandleTracker('EUR/USD', 'OTC', None, 5)
+        value = {'frame_id':1, 'observed_at':'2026-01-01T00:00:01Z', 'asset':'EUR/USD', 'market_type':'OTC',
+                 'open':'1', 'high':'1.2', 'low':'.9', 'close':'1.1'}
+        report, evidence = tracker.observe_unanchored(value, value['observed_at'])
+        self.assertEqual((report['status'], report['identity'], report['timeframe'], report['closure']),
+                         ('UNANCHORED', 'UNKNOWN', 'UNKNOWN', 'UNKNOWN'))
+        self.assertEqual(evidence.quality, 'UNVERIFIED'); self.assertIsNone(evidence.candle_ref)
+        self.assertEqual(evidence.values['closure'], 'UNKNOWN')
+        self.assertIsNone(tracker.current); self.assertIsNone(tracker.candle_gate_evidence())
+        self.assertNotIn('1.2', str(tracker.__dict__))
+        report, evidence = tracker.observe_unanchored({**value, 'frame_id':2, 'observed_at':'2026-01-01T00:00:02Z'},
+                                                       '2026-01-01T00:00:02Z')
+        self.assertEqual(report['identity'], 'UNKNOWN'); self.assertEqual(report['closure'], 'UNKNOWN')
+        gates = evaluate_gates({'CANDLE_INTEGRITY':evidence}, evidence.observed_at, {'max_evidence_age_seconds':15})
+        self.assertEqual(next(g for g in gates['gates'] if g['id'] == 'CANDLE_INTEGRITY')['status'], 'UNKNOWN')
+        self.assertEqual(gates['decision'], 'WAIT')
+
+    def test_unanchored_rejects_forged_context_replay_stale_and_other_market(self):
+        tracker = ScreenCandleTracker('EUR/USD', 'NORMAL', None, 5)
+        value = {'frame_id':1, 'observed_at':'2026-01-01T00:00:01Z', 'asset':'EUR/USD', 'market_type':'NORMAL',
+                 'open':'1', 'high':'1.2', 'low':'.9', 'close':'1.1'}
+        bad, evidence = tracker.observe_unanchored({**value, 'candle_start':'2026-01-01T00:00:00Z'}, value['observed_at'])
+        self.assertEqual(bad['reason'], 'MALFORMED_FRAME'); self.assertIsNone(evidence)
+        self.assertEqual(tracker.observe_unanchored(value, value['observed_at'])[0]['reason'], 'DUPLICATE_OR_OUT_OF_ORDER_FRAME')
+        self.assertEqual(tracker.observe_unanchored({**value, 'frame_id':2, 'market_type':'OTC'}, value['observed_at'])[0]['reason'], 'MARKET_CHANGED')
+        self.assertEqual(tracker.observe_unanchored({**value, 'frame_id':3, 'observed_at':'2026-01-01T00:00:02Z'},
+                                                   '2026-01-01T00:00:10Z')[0]['reason'], 'FRAME_STALE_OR_FUTURE')
+        self.assertEqual(tracker.observe(value, value['observed_at'])['reason'], 'TIMEFRAME_UNKNOWN')
+        self.assertIsNone(tracker.candle_gate_evidence())
+
     def test_forming_to_repeated_closure_to_contiguous_next(self):
         first = run(self.tracker, frame(1, 1)); self.assertEqual(first['closure'], 'FORMING')
         second = run(self.tracker, frame(2, 2, high='1.3', low='.8', close='1.2'))
