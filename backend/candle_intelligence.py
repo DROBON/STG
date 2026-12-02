@@ -95,15 +95,17 @@ class ScreenCandleTracker:
         keys = {'frame_id', 'observed_at', 'candle_start', 'asset', 'market_type', 'period_seconds', 'scale_id',
                 'open', 'high', 'low', 'close', 'closure'}
         try:
-            if not isinstance(frame, dict) or set(frame) != keys:
+            if not isinstance(frame, dict):
                 return self._invalidate('MALFORMED_FRAME')
-            frame_id = frame['frame_id']
+            frame_id = frame.get('frame_id')
             if type(frame_id) is not int or not 1 <= frame_id <= 2**53:
                 return self._invalidate('INVALID_FRAME_ID')
             if frame_id <= self.last_frame_id:
                 return self._invalidate('DUPLICATE_OR_OUT_OF_ORDER_FRAME')
-            # Consume the frame ID even when its time or contents are rejected.
+            # Consume a valid new ID even when the schema, time or contents are rejected.
             self.last_frame_id = frame_id
+            if set(frame) != keys:
+                return self._invalidate('MALFORMED_FRAME')
             seen, current_time = timestamp(frame['observed_at']), timestamp(now)
             if self.last_frame_time is not None and seen <= self.last_frame_time:
                 return self._invalidate('DUPLICATE_OR_OUT_OF_ORDER_FRAME')

@@ -52,6 +52,14 @@ class ScreenCandleTrackerTests(unittest.TestCase):
         self.assertEqual(run(self.tracker, future, '2026-01-01T00:00:09Z')['reason'], 'FRAME_STALE_OR_FUTURE')
         self.assertEqual(run(self.tracker, future)['reason'], 'DUPLICATE_OR_OUT_OF_ORDER_FRAME')
 
+    def test_malformed_frame_consumes_its_valid_id_and_cannot_be_replayed(self):
+        self.assertEqual(run(self.tracker, frame(1, 1))['status'], 'TRACKING')
+        malformed = frame(2, 2); malformed['extra'] = 'untrusted'
+        self.assertEqual(run(self.tracker, malformed)['reason'], 'MALFORMED_FRAME')
+        self.assertIsNone(self.tracker.candle_gate_evidence())
+        self.assertEqual(run(self.tracker, frame(2, 2))['reason'], 'DUPLICATE_OR_OUT_OF_ORDER_FRAME')
+        self.assertEqual(run(self.tracker, frame(3, 3))['status'], 'TRACKING')
+
     def test_market_scale_and_candle_evolution_reset_segment(self):
         old = run(self.tracker, frame(1, 1))
         self.assertEqual(run(self.tracker, frame(2, 2, scale_id='scale-2'))['reason'], 'SCALE_CHANGED_RECALIBRATION_REQUIRED')
