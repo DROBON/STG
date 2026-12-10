@@ -11,13 +11,17 @@ object BubblePresentation {
         val recognized = fresh && input.pair.isNotEmpty() && input.type in setOf("NORMAL", "OTC") &&
             input.detection == "ACCESSIBILITY (UNVERIFIED)"
         val pair = if (recognized) "${input.pair} · ${input.type}" else "MARKET UNKNOWN"
-        val note = if (!fresh && input.timestamp > 0) "MARKET UNKNOWN · STALE" else input.detection
+        val note = when {
+            recognized && input.type == "OTC" -> "OTC UNVERIFIED · SIGNALS DISABLED"
+            !fresh && input.timestamp > 0 -> "MARKET UNKNOWN · STALE"
+            else -> input.detection
+        }
         val dataStatus = if (recognized) input.dataStatus else "UNAVAILABLE"
         val source = if (recognized) input.dataSource.ifEmpty { "—" } else "—"
         val whenSeen = if (fresh) java.time.Instant.ofEpochMilli(input.timestamp).toString() else "—"
         return Display(
-            compact = "$pair · UNVERIFIED · WAIT",
-            expanded = "$pair\n$note\nWAIT · No verified price\nData: $dataStatus · $source\nQuality / expiry: UNAVAILABLE\nBackend: ${input.backend}\nTimestamp: $whenSeen\nLong-press to close",
+            compact = if (recognized && input.type == "OTC") "$pair · BLOCKED · WAIT" else "$pair · UNVERIFIED · WAIT",
+            expanded = "$pair\n$note\nAccount: UNKNOWN · unverified\nWAIT · No verified price\nData: $dataStatus · $source\nQuality / expiry: UNAVAILABLE\nBackend: ${input.backend}\nTimestamp: $whenSeen\nLong-press to close",
             notification = "$note · ${input.backend}"
         )
     }

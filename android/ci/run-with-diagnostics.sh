@@ -4,8 +4,18 @@
 set -uo pipefail
 log="$(mktemp "${RUNNER_TEMP:-/tmp}/stg-ci.XXXXXX")"
 trap 'rm -f "$log"' EXIT
-"$@" 2>&1 | tee "$log"
-status=${PIPESTATUS[0]}
+# Maven Central occasionally rate-limits GitHub runners. Retry only explicit
+# HTTP 429 failures, not compilation, test, lint or arbitrary network errors.
+# Preserve the final command exit code and emit diagnostics if retries exhaust.
+for attempt in 1 2 3; do
+  "$@" 2>&1 | tee "$log"
+  status=${PIPESTATUS[0]}
+  if [ "$status" -eq 0 ] || [ "$attempt" -eq 3 ] || ! grep -q 'Received status code 429' "$log"; then
+    break
+  fi
+  echo "::notice::Dependency endpoint rate limited this runner; retrying attempt $((attempt + 1)) of 3"
+  sleep $((attempt * 15))
+done
 if [ "$status" -ne 0 ]; then
   # One annotation avoids GitHub's per-step annotation limit. Gradle places
   # root causes near the top, not at the tail of a long Java stack trace.

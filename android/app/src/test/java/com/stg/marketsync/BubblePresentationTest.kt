@@ -20,6 +20,7 @@ class BubblePresentationTest {
         assertTrue(unknown.compact.contains("MARKET UNKNOWN"))
         val otc = BubblePresentation.render(input(type = "OTC"), 2000)
         assertTrue(otc.compact.contains("OTC")); assertTrue(otc.compact.contains("WAIT"))
+        assertTrue(otc.compact.contains("BLOCKED")); assertTrue(otc.notification.contains("SIGNALS DISABLED"))
         assertFalse(otc.compact.contains("CALL")); assertFalse(otc.compact.contains("PUT"))
     }
 }

@@ -56,6 +56,9 @@ jobs:
       - name: Run local Android unit tests
         working-directory: android
         run: bash ci/run-with-diagnostics.sh ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
+      - name: Run Android lint
+        working-directory: android
+        run: bash ci/run-with-diagnostics.sh ./gradlew --no-daemon --stacktrace :app:lintDebug
       - name: Summarize Android unit test results
         shell: bash
         run: |
@@ -70,8 +73,8 @@ jobs:
               for name in totals:
                   totals[name] += int(suite.get(name, '0'))
           print('::notice::Android unit tests: ' + ', '.join(f'{k}={v}' for k,v in totals.items()))
-          if totals['tests'] == 0 or totals['failures'] or totals['errors']:
-              raise SystemExit('Android unit tests did not pass')
+          if totals['tests'] == 0 or totals['failures'] or totals['errors'] or totals['skipped']:
+              raise SystemExit('Android unit tests missing, failing, or skipped')
           PY
       - name: Inspect APK and record metadata
         shell: bash
@@ -85,7 +88,14 @@ jobs:
           "$tools/aapt" dump badging "$apk" > android/apk-artifact/badging.txt
           grep -F "package: name='com.stg.marketsync'" android/apk-artifact/badging.txt
           grep -F 'application-debuggable' android/apk-artifact/badging.txt
+          grep -F "sdkVersion:'26'" android/apk-artifact/badging.txt
+          grep -F "targetSdkVersion:'35'" android/apk-artifact/badging.txt
           "$tools/aapt" dump permissions "$apk" | tee android/apk-artifact/permissions.txt
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/stg-manifest-tree.txt"
+          if grep -Fq 'com.google.mlkit.common.internal.MlKitInitProvider' "$RUNNER_TEMP/stg-manifest-tree.txt"; then
+            echo '::error::ML Kit auto-initialization provider must be absent'; exit 1
+          fi
+          echo '::notice::ML Kit auto-initialization provider absent from packaged manifest'
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee android/apk-artifact/signature.txt
           (cd android/apk-artifact && sha256sum STG-Analyzer-debug.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
           echo "::notice::APK permissions: $(tr '\n' '|' < android/apk-artifact/permissions.txt)"
@@ -100,17 +110,36 @@ jobs:
           } | tee android/apk-artifact/build-info.txt
           echo "::notice::APK metadata: $(tr '\n' '|' < android/apk-artifact/build-info.txt)"
       - name: Upload debug APK and inspection metadata
+        id: upload_apk
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: stg-android-debug-apk
           path: android/apk-artifact/
           if-no-files-found: error
           retention-days: 14
+      - name: Check uploaded artifact ID
+        env:
+          ARTIFACT_ID: ${{ steps.upload_apk.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
       - name: Download uploaded artifact
+        id: artifact_download
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: stg-android-debug-apk
+          artifact-ids: ${{ steps.upload_apk.outputs.artifact-id }}
           path: ${{ runner.temp }}/stg-artifact-check
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Wait before artifact retry
+        if: steps.artifact_download.outcome == 'failure'
+        run: sleep 10
+      - name: Retry downloaded artifact
+        if: steps.artifact_download.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ steps.upload_apk.outputs.artifact-id }}
+          path: ${{ runner.temp }}/stg-artifact-check
+          merge-multiple: true
           digest-mismatch: error
       - name: Verify downloaded APK
         shell: bash

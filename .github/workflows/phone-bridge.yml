@@ -1,0 +1,45 @@
+name: Phone bridge tests
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - '.github/workflows/phone-bridge.yml'
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - '.github/workflows/phone-bridge.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Check shell syntax
+        run: sh -n backend/setup_phone.sh
+      - name: Run phone bridge unit and HTTPS integration tests
+        run: python -m unittest discover -s backend/tests -v
+      - name: Check and test dashboard JavaScript
+        run: |
+          node --check frontend/dashboard.js
+          node --check frontend/history.js
+          node --check frontend/candle-replay.js
+          node --check frontend/risk-preview.js
+          node --check frontend/research-datasets.js
+          node frontend/test-research-datasets.js
+          node frontend/test-dashboard.js
+          node frontend/test-history.js
+          node frontend/test-candle-replay.js
+          node frontend/test-risk-preview.js
