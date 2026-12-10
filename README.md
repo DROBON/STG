@@ -1,4 +1,4 @@
-# STG — experimental Android market indicator
+STG — experimental Android market indicator
 
 This repository contains an experimental Android accessibility and opt-in screen-observation companion, a phone-local **WAIT-only** bridge and a local web dashboard. It is not ready for trading. QxBroker compatibility, broker prices, live data, account context and Android behavior have not been verified on a device; no CALL/PUT, verified OCR, signal notifications or trading is implemented. Experimental opt-in OCR uses bundled ML Kit on-device; its SDK may send metrics to Google, as disclosed in the app. The personal dashboard/CLI accepts only explicit Demo or Real **claims** and NORMAL-claimed historical imports; OTC is rejected and all research remains BLOCK. Legacy isolated OTC research code remains for compatibility and regression tests, not exposed through the personal dashboard/CLI; it is not a real-Forex engine. The local manual risk/news preview never verifies account data or news coverage. See [candle replay](docs/candle-replay.md) and [screen observation](docs/screen-observation.md).
 
